@@ -30,4 +30,4 @@ jobs:
 
       - name: build wordpress image in ACR
         run: |
-          az acr build --registry "$ACR_NAME" --image "wordpress-repro:{{ github.sha }}" --file wordpress/Dockerfile ./wordpress
+          az acr build --registry "$ACR_NAME" --image "wordpress-repro:${{ github.sha }}" --file wordpress/Dockerfile ./wordpress
