@@ -1,62 +1,63 @@
 services:
   db:
-    image: mysql:5.7
+    image: mysql:8.4.3
     container_name: mysql-server
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: my_root_password
-      MYSQL_DATABASE: wordpress
-      MYSQL_USER: wordpress_user
-      MYSQL_PASSWORD: wordpress_password
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
     volumes:
       - db_data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mysqladmin ping -h 127.0.0.1 -uroot
+          --password="$${MYSQL_ROOT_PASSWORD}" --silent
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
 
   wordpress:
-    image: wordpress:7.1.2
+    image: wordpress-repro:7.1.2-woo-11.2.1
+    build:
+      context: ./wordpress
+      dockerfile: Dockerfile
     container_name: wordpress-app
     restart: always
     ports:
       - "8080:80"
     environment:
       WORDPRESS_DB_HOST: db:3306
-      WORDPRESS_DB_NAME: wordpress
-      WORDPRESS_DB_USER: wordpress_user
-      WORDPRESS_DB_PASSWORD: wordpress_password
+      WORDPRESS_DB_NAME: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
+      WORDPRESS_DB_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
     volumes:
       - wp_data:/var/www/html
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
-  redis:
-    image: redis:alpine
-    container_name: redis-server
-    restart: always
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-
-
-  middleware:
-    build: .
-    ports:
-      - "3000:3000"
-    env_file:
-      - .env
+      - ./uploads.ini:/usr/local/etc/php/conf.d/uploads.ini
+    depends_on:
+      db:
+        condition: service_healthy
 
   wpcli:
     image: wordpress:cli
+    user: "33:33"
     volumes:
       - wp_data:/var/www/html
     environment:
+      HOME: /tmp
+      WORDPRESS_DB_NAME: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
+      WORDPRESS_DB_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       WORDPRESS_DB_HOST: db:3306
-      WORDPRESS_DB_NAME: wordpress
-      WORDPRESS_DB_USER: wordpress_user
-      WORDPRESS_DB_PASSWORD: wordpress_password
+      WEBHOOK_URL: ${WEBHOOK_URL:?Set WEBHOOK_URL in .env}
     depends_on:
-      - wordpress
+      db:
+        condition: service_healthy
 
 volumes:
   db_data:
   wp_data:
-  redis_data:

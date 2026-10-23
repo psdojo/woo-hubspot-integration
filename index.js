@@ -77,6 +77,9 @@ app.post("/webhook/woocommerce/order-created", async (req, res) => {
   console.log("Webhook route hit");
   console.log("Signature:", req.headers["x-wc-webhook-signature"]);
   console.log("Raw body exists:", !!req.rawBody);
+
+  return res.status(401).json({ error: "fail" });
+
   try {
     if (!verifyWooCommerceSignature(req)) {
       console.log("hi");

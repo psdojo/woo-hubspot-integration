@@ -1,15 +1,11 @@
-FROM node:26-alpine AS deps
+FROM node:24-alpine AS deps
 WORKDIR /app
 
 
-RUN apk add --no-cache libc6-compat
-
-
 COPY package*.json ./
-
 RUN npm ci --omit=dev && npm cache clean --force
 
-FROM node:26-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -24,5 +20,5 @@ COPY index.js ./
 USER node
 
 EXPOSE 3000
-
+ENTRYPOINT ["dumb-init", "--"]
 CMD ["node", "index.js"]
