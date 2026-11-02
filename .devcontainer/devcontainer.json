@@ -1,0 +1,9 @@
+{
+  "name": "Debian development",
+  "image": "mcr.microsoft.com/devcontainers/base:debian",
+  "customizations": {
+    "vscode": {
+      "extensions": ["openai.chatgpt", "openai.codex"]
+    }
+  }
+}

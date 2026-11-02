@@ -1,8 +1,54 @@
 services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --appendfsync everysec
+    ports:
+      - "6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  middleware:
+    image: woo-hubspot-integration
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000"
+    environment:
+      PORT: "3000"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      WOO_WEBHOOK_SECRET: ${WOO_WEBHOOK_SECRET:?Set WOO_WEBHOOK_SECRET in .env}
+      HUBSPOT_ACCESS_TOKEN: ${HUBSPOT_ACCESS_TOKEN:?Set HUBSPOT_ACCESS_TOKEN in .env}
+      HUBSPOT_BASE_URL: ${HUBSPOT_BASE_URL:-https://api.hubapi.com}
+      HUBSPOT_PIPELINE_ID: ${HUBSPOT_PIPELINE_ID:-}
+      HUBSPOT_STAGE_DEFAULT: ${HUBSPOT_STAGE_DEFAULT:-}
+      HUBSPOT_STAGE_PENDING: ${HUBSPOT_STAGE_PENDING:-}
+      HUBSPOT_STAGE_PROCESSING: ${HUBSPOT_STAGE_PROCESSING:-}
+      HUBSPOT_STAGE_ON_HOLD: ${HUBSPOT_STAGE_ON_HOLD:-}
+      HUBSPOT_STAGE_COMPLETED: ${HUBSPOT_STAGE_COMPLETED:-}
+      HUBSPOT_STAGE_CANCELLED: ${HUBSPOT_STAGE_CANCELLED:-}
+      HUBSPOT_STAGE_REFUNDED: ${HUBSPOT_STAGE_REFUNDED:-}
+      HUBSPOT_STAGE_FAILED: ${HUBSPOT_STAGE_FAILED:-}
+      HUBSPOT_SOURCE_NAMESPACE: ${HUBSPOT_SOURCE_NAMESPACE:?Set HUBSPOT_SOURCE_NAMESPACE}
+      HUBSPOT_RUN_NAMESPACE: ${HUBSPOT_RUN_NAMESPACE:?Set HUBSPOT_RUN_NAMESPACE}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+
   db:
     image: mysql:8.4.3
-    container_name: mysql-server
     restart: always
+    ports:
+      - "3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
@@ -26,10 +72,9 @@ services:
     build:
       context: ./wordpress
       dockerfile: Dockerfile
-    container_name: wordpress-app
     restart: always
     ports:
-      - "8080:80"
+      - "80"
     environment:
       WORDPRESS_DB_HOST: db:3306
       WORDPRESS_DB_NAME: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
@@ -43,7 +88,10 @@ services:
         condition: service_healthy
 
   wpcli:
-    image: wordpress:cli
+    image: wpcli:php8.3-trixie
+    build:
+      context: ./wpcli
+      dockerfile: Dockerfile
     user: "33:33"
     volumes:
       - wp_data:/var/www/html
@@ -57,7 +105,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      wordpress:
+        condition: service_started
 
 volumes:
   db_data:
   wp_data:
+  redis_data:

@@ -1,0 +1,115 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --appendfsync everysec
+    ports:
+      - "6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  middleware:
+    image: woo-hubspot-middleware
+    build:
+      context: .
+      dockerfile: middleware/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000"
+    environment:
+      PORT: "3000"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      WOO_WEBHOOK_SECRET: ${WOO_WEBHOOK_SECRET:?Set WOO_WEBHOOK_SECRET in .env}
+      HUBSPOT_ACCESS_TOKEN: ${HUBSPOT_ACCESS_TOKEN:?Set HUBSPOT_ACCESS_TOKEN in .env}
+      HUBSPOT_BASE_URL: ${HUBSPOT_BASE_URL:-https://api.hubapi.com}
+      HUBSPOT_PIPELINE_ID: ${HUBSPOT_PIPELINE_ID:-}
+      HUBSPOT_STAGE_DEFAULT: ${HUBSPOT_STAGE_DEFAULT:-}
+      HUBSPOT_STAGE_PENDING: ${HUBSPOT_STAGE_PENDING:-}
+      HUBSPOT_STAGE_PROCESSING: ${HUBSPOT_STAGE_PROCESSING:-}
+      HUBSPOT_STAGE_ON_HOLD: ${HUBSPOT_STAGE_ON_HOLD:-}
+      HUBSPOT_STAGE_COMPLETED: ${HUBSPOT_STAGE_COMPLETED:-}
+      HUBSPOT_STAGE_CANCELLED: ${HUBSPOT_STAGE_CANCELLED:-}
+      HUBSPOT_STAGE_REFUNDED: ${HUBSPOT_STAGE_REFUNDED:-}
+      HUBSPOT_STAGE_FAILED: ${HUBSPOT_STAGE_FAILED:-}
+      HUBSPOT_SOURCE_NAMESPACE: ${HUBSPOT_SOURCE_NAMESPACE:?Set HUBSPOT_SOURCE_NAMESPACE}
+      HUBSPOT_RUN_NAMESPACE: ${HUBSPOT_RUN_NAMESPACE:?Set HUBSPOT_RUN_NAMESPACE}
+      SIMULATE_CRASH: ${SIMULATE_CRASH:- false}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+
+  db:
+    image: mysql:8.4.3
+    restart: always
+    ports:
+      - "3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mysqladmin ping -h 127.0.0.1 -uroot
+          --password="$${MYSQL_ROOT_PASSWORD}" --silent
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  wordpress:
+    image: wordpress-repro:7.1.2-woo-11.2.1
+    build:
+      context: ./wordpress
+      dockerfile: Dockerfile
+    restart: always
+    ports:
+      - "80"
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
+      WORDPRESS_DB_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+    volumes:
+      - wp_data:/var/www/html
+      - ./uploads.ini:/usr/local/etc/php/conf.d/uploads.ini
+    depends_on:
+      db:
+        condition: service_healthy
+
+  wpcli:
+    image: wpcli:php8.3-trixie
+    build:
+      context: ./wpcli
+      dockerfile: Dockerfile
+    user: "33:33"
+    volumes:
+      - wp_data:/var/www/html
+    environment:
+      HOME: /tmp
+      WORDPRESS_DB_NAME: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
+      WORDPRESS_DB_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      WORDPRESS_DB_HOST: db:3306
+      WEBHOOK_URL: ${WEBHOOK_URL:?Set WEBHOOK_URL in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+      wordpress:
+        condition: service_started
+
+volumes:
+  db_data:
+  wp_data:
+  redis_data:
