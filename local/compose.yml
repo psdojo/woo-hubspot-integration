@@ -44,6 +44,8 @@ services:
       redis:
         condition: service_healthy
 
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   db:
     image: mysql:8.4.3

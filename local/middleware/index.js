@@ -53,25 +53,25 @@ const hubspotClient = new Client({
 });
 
 // Preserve the exact request bytes used to generate Woo's signature.
-// app.use(
-//   express.json({
-//     verify(req, res, buffer) {
-//       req.rawBody = Buffer.from(buffer);
-//     },
-//   }),
-// );
+app.use(
+  express.json({
+    verify(req, res, buffer) {
+      req.rawBody = Buffer.from(buffer);
+    },
+  }),
+);
 
-app.use((req, res, next) => {
-  res.on("finish", () =>
-    console.log(
-      req.method,
-      req.originalUrl,
-      req.get("x-wc-webhook-topic"),
-      res.statusCode,
-    ),
-  );
-  next();
-});
+// app.use((req, res, next) => {
+//   res.on("finish", () =>
+//     console.log(
+//       req.method,
+//       req.originalUrl,
+//       req.get("x-wc-webhook-topic"),
+//       res.statusCode,
+//     ),
+//   );
+//   next();
+// });
 
 function verifyWooCommerceSignature(req) {
   const secret = process.env.WOO_WEBHOOK_SECRET;
@@ -182,43 +182,7 @@ async function associateDealWithContact(dealId, contactId) {
   );
 }
 
-async function archiveOrderDeal(order) {
-  const orderId = String(order.id);
-  const syncKey = getOrderSyncKey(order);
-
-  const dealSearch = await hubspotClient.crm.deals.searchApi.doSearch({
-    filterGroups: [
-      {
-        filters: [
-          {
-            propertyName: "woo_order_sync_key",
-            operator: "EQ",
-            value: syncKey,
-          },
-        ],
-      },
-    ],
-    properties: ["woo_order_id", "woo_order_sync_key"],
-    limit: 2,
-  });
-
-  if (dealSearch.results.length > 1) {
-    throw new Error(`Multiple Hubspot deals found for sync key ${syncKey}`);
-  }
-
-  const existingDeal = dealSearch.results?.[0];
-
-  if (!existingDeal)
-    return { orderId, syncKey, archived: false, reason: "Deal not found" };
-
-  await hubspotClient.crm.deals.basicApi.archive(existingDeal.id);
-  return { orderId, syncKey, dealId: existingDeal.id, archived: true };
-}
-
 async function processOrderEvent(topic, order) {
-  if (topic === "order.deleted") {
-    return archiveOrderDeal(order);
-  }
   if (topic === "order.created" || topic === "order.updated") {
     return syncOrderToHubSpot(order);
   }
@@ -257,7 +221,7 @@ app.post("/webhooks/woocommerce", async (req, res) => {
 
     const topic = req.get("x-wc-webhook-topic");
 
-    const supportedTopic = ["oder.created", "order.updated", "order.deleted"];
+    const supportedTopic = ["order.created", "order.updated"];
 
     if (!supportedTopic.includes(topic)) {
       return res.status(400).json({ error: "Unsupported WooCommerce topic" });

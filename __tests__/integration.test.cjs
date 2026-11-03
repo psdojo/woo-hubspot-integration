@@ -1,5 +1,7 @@
 const { GenericContainer } = require("testcontainers");
+
 const request = require("supertest");
+
 const axios = require("axios");
 
 describe("woocommerce to hubspot integration tests with testcontainers", () => {
@@ -22,7 +24,7 @@ describe("woocommerce to hubspot integration tests with testcontainers", () => {
     process.env.HUBSPOT_ACCESS_TOKEN = "test-token";
 
     jest.resetModules();
-    app = require("../index");
+    app = require("../local/assert-hubspot-state");
 
     await axios.post(`${wiremockUrl}/__admin/mappings`, {
       request: { method: "POST", urlPath: "/crm/v3/objects/contacts/search" },
