@@ -1,3 +1,10 @@
+__pycache__/
+*.pyc
+.git/
+.gitignore
+nogit/
+__tests__/
 .env
-node_modules
-/nogit/
+.env.*
+*.md
+wiremock/

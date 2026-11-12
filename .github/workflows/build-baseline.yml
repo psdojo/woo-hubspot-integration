@@ -1,0 +1,49 @@
+# .github/workflows/build-baseline.yml
+name: build-baseline
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile.baseline, wordpress/**, wpcli/**]
+  schedule:
+    - cron: '0 3 * * *'        # nightly: pick up base-image CVEs
+  workflow_dispatch:
+
+permissions:
+  contents: write              # to commit baseline.digest
+  packages: write
+  id-token: write              # cosign keyless
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: sigstore/cosign-installer@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.baseline
+          push: true
+          tags: ghcr.io/${{ github.repository }}/baseline:sha-${{ github.sha }}
+          sbom: true
+          provenance: mode=max
+
+      - run: cosign sign --yes ghcr.io/${{ github.repository }}/baseline@${{ steps.build.outputs.digest }}
+
+      - name: Commit digest
+        run: |
+          echo "${{ steps.build.outputs.digest }}" > baseline.digest
+          git config user.name  "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add baseline.digest
+          git commit -m "baseline: ${{ steps.build.outputs.digest }}" || exit 0
+          git push

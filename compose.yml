@@ -1,0 +1,118 @@
+x-wp-db-env: &wp-db-env
+  WORDPRESS_DB_HOST: db:3306
+  WORDPRESS_DB_NAME: ${MYSQL_DATABASE:-wordpress}
+  WORDPRESS_DB_USER: ${MYSQL_USER:-wordpress}
+  WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-wordpress_test_password}
+
+services:
+  db:
+    image: mysql:8.4.3
+    restart: "no"
+    command: --mysql-native-password=ON
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_test_password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-wordpress}
+      MYSQL_USER: ${MYSQL_USER:-wordpress}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-wordpress_test_password}
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysqladmin ping -h 127.0.0.1 -uroot --password="$${MYSQL_ROOT_PASSWORD}" --silent'
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  wordpress:
+    image: wordpress-woo-test:7.1.2-woo-11.2.1
+    build:
+      context: ./wordpress
+      dockerfile: Dockerfile
+    pull_policy: never
+    restart: "no"
+    ports:
+      - "80"
+    volumes:
+      - ./wordpress/mu-plugins:/var/www/html/wp-content/mu-plugins:ro
+    environment: *wp-db-env
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/www/html/wp-config.php"]
+      interval: 3s
+      retries: 30
+
+  wpcli:
+    build:
+      context: ./wpcli
+      dockerfile: Dockerfile
+    image: wordpress-woo-cli:case-study-v1
+    pull_policy: never
+    profiles: ["setup"]
+    user: "33:33"
+    restart: "no"
+    environment: *wp-db-env
+    volumes_from:
+      - wordpress
+    depends_on:
+      db:
+        condition: service_healthy
+      wordpress:
+        condition: service_healthy
+    command: >
+      sh -c "set -e;
+      wp core is-installed || wp core install --url=http://localhost:8080
+      --title=repro --admin_user=admin --admin_password=admin
+      --admin_email=a@a.com --skip-email;
+      wp plugin is-installed woocommerce ||
+      wp plugin install woocommerce --version=11.2.1 --activate;
+      wp plugin activate woocommerce;
+      wp wc hpos enable"
+
+  redis:
+    image: redis:7.4.2-alpine
+    restart: "no"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  middleware:
+    image: woo-hubspot-middleware:case-study-v1
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: never
+    profiles: ["local"]
+    restart: "no"
+    init: true
+    env_file:
+      - .env
+    environment:
+      PORT: "3000"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      HUBSPOT_BASE_URL: ${HUBSPOT_BASE_URL:-https://api.hubapi.com}
+    ports:
+      - "3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  mock-hubspot:
+    image: wiremock/wiremock:3.13.1
+    profiles: ["local", "mock"]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./mock-hubspot:/home/wiremock:ro

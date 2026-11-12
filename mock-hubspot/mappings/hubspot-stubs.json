@@ -1,0 +1,120 @@
+{
+  "mappings": [
+    {
+      "request": {
+        "method": "POST",
+        "urlPath": "/crm/v3/objects/contacts/search"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "total": 0,
+          "results": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "urlPath": "/crm/v3/objects/contacts"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "id": "10001"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "urlPathPattern": "/crm/v3/objects/contacts/.*"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "id": "10001"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "urlPath": "/crm/v3/objects/deals/search"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "total": 0,
+          "results": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "urlPath": "/crm/v3/objects/deals"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "id": "20001"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "urlPathPattern": "/crm/v3/objects/deals/.*"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "id": "20001"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "urlPathPattern": "/crm/v4/objects/deals/.*"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "status": "success"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "urlPathPattern": "/crm/v3/objects/deals/.*"
+      },
+      "response": {
+        "status": 204
+      }
+    }
+  ]
+}
