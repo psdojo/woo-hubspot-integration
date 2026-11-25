@@ -19,11 +19,24 @@ WEBHOOK_SECRET = os.environ["WOOCOMMERCE_WEBHOOK_SECRET"]
 HUBSPOT_TOKEN = os.environ["HUBSPOT_ACCESS_TOKEN"]
 HUBSPOT_BASE_URL = os.getenv("HUBSPOT_BASE_URL", "https://api.hubapi.com").rstrip("/")
 SOURCE_NAMESPACE = os.getenv("HUBSPOT_SOURCE_NAMESPACE", "woocommerce")
+RUN_NAMESPACE = os.getenv("HUBSPOT_RUN_NAMESPACE", "")
 DEAL_PIPELINE = os.getenv("HUBSPOT_DEAL_PIPELINE")
 DEAL_STAGE = os.getenv("HUBSPOT_DEAL_STAGE")
+HUBSPOT_STAGE_COMPLETED = os.getenv("HUBSPOT_STAGE_COMPLETED")
+HUBSPOT_STAGE_PROCESSING = os.getenv("HUBSPOT_STAGE_PROCESSING")
+DEAL_STAGE_PROCESSING = os.getenv("HUBSPOT_STAGE_PROCESSING")
+DEAL_STAGE_COMPLETED = os.getenv("HUBSPOT_STAGE_COMPLETED")
 REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
 
 app = FastAPI()
+
+
+def sync_key_for(order_id):
+    parts = [SOURCE_NAMESPACE]
+    if RUN_NAMESPACE:
+        parts.append(RUN_NAMESPACE)
+    parts.append(str(order_id))
+    return ":".join(parts)
 
 
 # Redis queue
@@ -38,10 +51,7 @@ def get_queue():
 # WooCommerce signature verification
 def verify_signature(body: bytes, signature: str) -> bool:
     digest = hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).digest()
-    return hmac.compare_digest(
-        base64.b64encode(digest).decode(),
-        signature,
-    )
+    return hmac.compare_digest(base64.b64encode(digest).decode(), signature)
 
 
 # HubSpot API
@@ -93,9 +103,7 @@ def upsert_object(object_type, property_name, value, properties):
         endpoint += f"/{object_id}"
 
     result = hubspot_request(
-        "PATCH" if object_id else "POST",
-        endpoint,
-        json={"properties": properties},
+        "PATCH" if object_id else "POST", endpoint, json={"properties": properties}
     )
 
     return object_id or result["id"]
@@ -123,7 +131,7 @@ def upsert_contact(order):
 
 def upsert_deal(order):
     order_id = order["id"]
-    sync_key = f"{SOURCE_NAMESPACE}:{order_id}"
+    sync_key = sync_key_for(order_id)
 
     properties = {
         "dealname": f"WooCommerce order #{order_id}",
@@ -136,26 +144,25 @@ def upsert_deal(order):
     if DEAL_PIPELINE:
         properties["pipeline"] = DEAL_PIPELINE
 
-    if DEAL_STAGE:
+    status = order.get("status", "")
+    if status == "completed" and DEAL_STAGE_COMPLETED:
+        properties["dealstage"] = DEAL_STAGE_COMPLETED
+    elif DEAL_STAGE_PROCESSING:
+        properties["dealstage"] = DEAL_STAGE_PROCESSING
+    elif DEAL_STAGE:
         properties["dealstage"] = DEAL_STAGE
 
-    return upsert_object(
-        "deals",
-        "woo_order_sync_key",
-        sync_key,
-        properties,
-    )
+    return upsert_object("deals", "woo_order_sync_key", sync_key, properties)
 
 
 def associate_contact_and_deal(deal_id, contact_id):
     hubspot_request(
-        "PUT",
-        f"/crm/v4/objects/deals/{deal_id}/associations/contacts/{contact_id}/3",
+        "PUT", f"/crm/v4/objects/deals/{deal_id}/associations/contacts/{contact_id}/3"
     )
 
 
 def archive_deal(order):
-    sync_key = f"{SOURCE_NAMESPACE}:{order['id']}"
+    sync_key = sync_key_for(order["id"])
     deal_id = find_object("deals", "woo_order_sync_key", sync_key)
 
     if deal_id:

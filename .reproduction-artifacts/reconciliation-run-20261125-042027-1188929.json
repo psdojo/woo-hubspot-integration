@@ -1,0 +1,13 @@
+[
+  {
+    "order_id": "10",
+    "email": "happy-path-run-20261125-042027-1188929@example.com",
+    "sync_key": "woocommerce:run-20261125-042027-1188929:10",
+    "order_status": "processing",
+    "phase": "baseline_order",
+    "webhook_status": "active",
+    "woo_order_id": "10",
+    "hubspot_deal_id": "376528204537",
+    "hubspot_contacts": "607450113767"
+  }
+]

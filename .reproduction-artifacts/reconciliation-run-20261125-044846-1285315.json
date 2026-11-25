@@ -1,0 +1,111 @@
+[
+  {
+    "order_id": "10",
+    "email": "happy-path-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:10",
+    "order_status": "processing",
+    "phase": "baseline_order",
+    "webhook_status": "active",
+    "woo_order_id": "10",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": "607453735655"
+  },
+  {
+    "order_id": "11",
+    "email": "outage-1-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:11",
+    "phase": "Outage Phase",
+    "order_status": "processing",
+    "webhook_status": "active",
+    "woo_order_id": "11",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "12",
+    "email": "outage-2-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:12",
+    "phase": "Outage Phase",
+    "order_status": "processing",
+    "webhook_status": "active",
+    "woo_order_id": "12",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "13",
+    "email": "outage-3-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:13",
+    "phase": "Outage Phase",
+    "order_status": "processing",
+    "webhook_status": "active",
+    "woo_order_id": "13",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "14",
+    "email": "outage-4-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:14",
+    "phase": "Outage Phase",
+    "order_status": "processing",
+    "webhook_status": "active",
+    "woo_order_id": "14",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "15",
+    "email": "outage-5-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:15",
+    "phase": "Outage Phase",
+    "order_status": "processing",
+    "webhook_status": "active",
+    "woo_order_id": "15",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "16",
+    "email": "outage-6-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:16",
+    "phase": "Outage Phase",
+    "order_status": "processing",
+    "webhook_status": "active",
+    "woo_order_id": "16",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "17",
+    "email": "outage-7-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:17",
+    "phase": "Outage Phase",
+    "order_status": "processing",
+    "webhook_status": "disabled",
+    "woo_order_id": "17",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "18",
+    "email": "during-outage-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:18",
+    "phase": "outage_gap",
+    "webhook_status": "disabled",
+    "webhook_failure_count": 6,
+    "woo_order_id": "18",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": null
+  },
+  {
+    "order_id": "19",
+    "email": "post-recovery-run-20261125-044846-1285315@example.com",
+    "sync_key": "store-us:run-20261125-044846-1285315:19",
+    "phase": "recovery",
+    "webhook_status": "active",
+    "woo_order_id": "19",
+    "hubspot_deal_id": null,
+    "hubspot_contacts": "607436974787"
+  }
+]

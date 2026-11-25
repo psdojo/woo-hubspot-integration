@@ -5,6 +5,18 @@ x-wp-db-env: &wp-db-env
   WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-wordpress_test_password}
 
 services:
+  mock-hubspot:
+    image: wiremock/wiremock:3.13.1
+    profiles: ["local", "mock"]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "8089:8080"
+    volumes:
+      - ./mock-hubspot:/home/wiremock:ro
+
   db:
     image: mysql:8.4.3
     restart: "no"
@@ -35,7 +47,7 @@ services:
     ports:
       - "80"
     volumes:
-      - ./wordpress/mu-plugins:/var/www/html/wp-content/mu-plugins:ro
+      - ./wordpress/mu-plugins:/var/www/html/wp-content/mu-plugins
     environment: *wp-db-env
     depends_on:
       db:
@@ -64,13 +76,18 @@ services:
         condition: service_healthy
     command: >
       sh -c "set -e;
-      wp core is-installed || wp core install --url=http://localhost:8080
+      wp core is-installed ||
+      wp core install --url=http://localhost:8080
       --title=repro --admin_user=admin --admin_password=admin
       --admin_email=a@a.com --skip-email;
       wp plugin is-installed woocommerce ||
       wp plugin install woocommerce --version=11.2.1 --activate;
       wp plugin activate woocommerce;
-      wp wc hpos enable"
+      wp wc hpos sync;
+      wp wc hpos enable;
+      wp core is-installed;
+      wp plugin is-installed woocommerce;
+      wp plugin is-active woocommerce"
 
   redis:
     image: redis:7.4.2-alpine
@@ -89,7 +106,7 @@ services:
       context: .
       dockerfile: Dockerfile
     pull_policy: never
-    profiles: ["local"]
+    profiles: ["local", "mock"]
     restart: "no"
     init: true
     env_file:
@@ -98,21 +115,19 @@ services:
       PORT: "3000"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
-      HUBSPOT_BASE_URL: ${HUBSPOT_BASE_URL:-https://api.hubapi.com}
+      HUBSPOT_RUN_NAMESPACE: ${HUBSPOT_RUN_NAMESPACE:-}
+      HUBSPOT_SOURCE_NAMESPACE: ${HUBSPOT_SOURCE_NAMESPACE:-}
     ports:
       - "3000"
     depends_on:
       redis:
         condition: service_healthy
-
-  mock-hubspot:
-    image: wiremock/wiremock:3.13.1
-    profiles: ["local", "mock"]
-    restart: "no"
-    read_only: true
-    tmpfs:
-      - /tmp
-    ports:
-      - "8081:8080"
-    volumes:
-      - ./mock-hubspot:/home/wiremock:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=3)"
+      interval: 5s
+      timeout: 3s
+      retries: 10

@@ -1,0 +1,185 @@
+[
+  {
+    "order_id": "10",
+    "email": "happy-path-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:10",
+    "phase": "baseline_order",
+    "webhook_status": "active",
+    "order_status": "processing",
+    "woo_order_id": "10",
+    "Hubspot_deals": [
+      {
+        "id": "376370638580",
+        "properties": {
+          "amount": "0.00",
+          "closedate": null,
+          "createdate": "2026-11-24T20:04:08.348Z",
+          "dealname": "WooCommerce order #10",
+          "dealstage": "appointmentscheduled",
+          "hs_lastmodifieddate": "2026-11-24T20:04:12.651Z",
+          "hs_object_id": "376370638580",
+          "pipeline": "default"
+        },
+        "createdAt": "2026-11-24T20:04:08.348Z",
+        "updatedAt": "2026-11-24T20:04:12.651Z",
+        "archived": false,
+        "url": "https://app-na2.hubspot.com/contacts/247883613/record/0-3/376370638580"
+      }
+    ],
+    "Hubspot_contacts": [
+      {
+        "id": "607155860163",
+        "properties": {
+          "createdate": "2026-11-24T20:04:05.410Z",
+          "email": "happy-path-run-20261125-013251-768736@example.com",
+          "firstname": "Happy",
+          "hs_object_id": "607155860163",
+          "lastmodifieddate": "2026-11-24T20:04:10.412Z",
+          "lastname": "Path"
+        },
+        "createdAt": "2026-11-24T20:04:05.410Z",
+        "updatedAt": "2026-11-24T20:04:10.412Z",
+        "archived": false,
+        "url": "https://app-na2.hubspot.com/contacts/247883613/record/0-1/607155860163"
+      }
+    ],
+    "deal_id": "376370638580",
+    "contact_id": "607155860163"
+  },
+  {
+    "order_id": "11",
+    "email": "outage-1-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:11",
+    "phase": "Outage Phase",
+    "woo_order_id": "11",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "12",
+    "email": "outage-2-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:12",
+    "phase": "Outage Phase",
+    "woo_order_id": "12",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "13",
+    "email": "outage-3-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:13",
+    "phase": "Outage Phase",
+    "woo_order_id": "13",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "14",
+    "email": "outage-4-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:14",
+    "phase": "Outage Phase",
+    "woo_order_id": "14",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "15",
+    "email": "outage-5-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:15",
+    "phase": "Outage Phase",
+    "woo_order_id": "15",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "16",
+    "email": "outage-6-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:16",
+    "phase": "Outage Phase",
+    "woo_order_id": "16",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "17",
+    "email": "outage-7-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:17",
+    "phase": "Outage Phase",
+    "woo_order_id": "17",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "18",
+    "email": "during-outage-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:18",
+    "phase": "outage_gap",
+    "webhook_status": "disabled",
+    "webhook_failure_count": 6,
+    "woo_order_id": "18",
+    "Hubspot_deals": [],
+    "Hubspot_contacts": [],
+    "deal_id": null,
+    "contact_id": null
+  },
+  {
+    "order_id": "19",
+    "email": "post-recovery-run-20261125-013251-768736@example.com",
+    "sync_key": "woocommerce:run-20261125-013251-768736:19",
+    "phase": "recovery",
+    "webhook_status": "active",
+    "woo_order_id": "19",
+    "Hubspot_deals": [
+      {
+        "id": "376390108868",
+        "properties": {
+          "amount": "0.00",
+          "closedate": null,
+          "createdate": "2026-11-24T20:06:47.546Z",
+          "dealname": "WooCommerce order #19",
+          "dealstage": "appointmentscheduled",
+          "hs_lastmodifieddate": "2026-11-24T20:06:54.304Z",
+          "hs_object_id": "376390108868",
+          "pipeline": "default"
+        },
+        "createdAt": "2026-11-24T20:06:47.546Z",
+        "updatedAt": "2026-11-24T20:06:54.304Z",
+        "archived": false,
+        "url": "https://app-na2.hubspot.com/contacts/247883613/record/0-3/376390108868"
+      }
+    ],
+    "Hubspot_contacts": [
+      {
+        "id": "607262873295",
+        "properties": {
+          "createdate": "2026-11-24T20:06:44.028Z",
+          "email": "post-recovery-run-20261125-013251-768736@example.com",
+          "firstname": "Post",
+          "hs_object_id": "607262873295",
+          "lastmodifieddate": "2026-11-24T20:06:51.532Z",
+          "lastname": "Recovery"
+        },
+        "createdAt": "2026-11-24T20:06:44.028Z",
+        "updatedAt": "2026-11-24T20:06:51.532Z",
+        "archived": false,
+        "url": "https://app-na2.hubspot.com/contacts/247883613/record/0-1/607262873295"
+      }
+    ],
+    "deal_id": "376390108868",
+    "contact_id": "607262873295"
+  }
+]
