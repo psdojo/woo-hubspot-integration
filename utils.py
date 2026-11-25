@@ -18,10 +18,9 @@ WEBHOOK_URL = "http://middleware:3000/webhooks/woocommerce"
 QUEUE_HOOK = "woocommerce_deliver_webhook_async"
 
 
-
-
 class AppError(RuntimeError):
     pass
+
 
 def get_webhook_failure_count(ctx: RunContext, webhook_id: str) -> int:
     result = wp(
@@ -33,12 +32,14 @@ def get_webhook_failure_count(ctx: RunContext, webhook_id: str) -> int:
         f"SELECT failure_count FROM wp_wc_webhooks WHERE webhook_id={int(webhook_id)};",
     ).strip()
     return int(result or "0")
-    
+
+
 def get_order_status(ctx: RunContext, order_id: str) -> str:
     """Return the WooCommerce status for an order."""
     return wp(
         ctx, "--user=1", "wc", "shop_order", "get", order_id, "--field=status"
     ).strip()
+
 
 def load_env_file(path):
     if not path.is_file():
@@ -63,7 +64,9 @@ def load_env_file(path):
     return env
 
 
-def docker_compose(target, *args, capture_output=True, input_data=None, check=True, timeout=600, **kwargs):
+def docker_compose(
+    target, *args, capture_output=True, input_data=None, check=True, timeout=600, **kwargs
+):
     if hasattr(target, "env_file"):
         env_file = target.env_file
         env = target.env
@@ -107,6 +110,7 @@ def docker_compose(target, *args, capture_output=True, input_data=None, check=Tr
         )
 
     return (result.stdout or "").strip()
+
 
 def wp(target, *args, check=True, **kwargs):
     if hasattr(target, "env_file"):
@@ -177,10 +181,7 @@ def upsert_webhook(ctx, name, topic):
 
 
 
-def create_order(ctx, email, first_name, last_name, status="processing") -> dict:
-    billing = json.dumps(
-        {"email": email, "first_name": first_name, "last_name": last_name}
-    )
+def create_order(ctx, status="processing") -> dict:
     order_id = wp(
         ctx,
         "--user=1",
@@ -188,14 +189,13 @@ def create_order(ctx, email, first_name, last_name, status="processing") -> dict
         "shop_order",
         "create",
         f"--status={status}",
-        f"--billing={billing}",
         "--porcelain",
     ).strip()
     return {
         "order_id": order_id,
-        "email": email,
         "sync_key": f"{ctx.env['HUBSPOT_SOURCE_NAMESPACE']}:{ctx.namespace}:{order_id}",
     }
+
 
 def hubspot_api(ctx, method, endpoint, payload=None, timeout=30):
     url = f"{ctx.env['HUBSPOT_BASE_URL'].rstrip('/')}/{endpoint.lstrip('/')}"
@@ -204,9 +204,114 @@ def hubspot_api(ctx, method, endpoint, payload=None, timeout=30):
         "Content-Type": "application/json",
     }
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = Request(url, data=data, headers=headers, method=method)
-    with urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8") or "{}")
+    request = Request(url, data=data, headers=headers, method=method)
+    with urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8") or "{}")
+
+
+@dataclass
+class RunContext:
+    env_file: Path
+    env: dict[str, str]
+    namespace: str
+    secret: str
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Run the WooCommerce webhook delivery case study."
+    )
+    parser.add_argument("--env-file", default=str(ROOT / ".env"))
+    return parser.parse_args()
+
+
+def create_context() -> RunContext:
+    args = parse_args()
+    env_file = Path(args.env_file).expanduser().resolve()
+    env = {**load_env_file(env_file), **os.environ}
+    namespace = f"run-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    env["HUBSPOT_RUN_NAMESPACE"] = namespace
+    required = (
+        "WORDPRESS_URL",
+        "WOOCOMMERCE_WEBHOOK_SECRET",
+        "HUBSPOT_ACCESS_TOKEN",
+        "HUBSPOT_BASE_URL",
+        "HUBSPOT_SOURCE_NAMESPACE",
+    )
+
+    missing = [key for key in required if not env.get(key)]
+
+    if missing:
+        raise AppError(f"Missing required environment variables: {', '.join(missing)}")
+
+    secret = env["WOOCOMMERCE_WEBHOOK_SECRET"]
+
+    ctx = RunContext(env_file, env, namespace, secret)
+    return ctx
+
+
+
+
+def dispatch_webhooks(ctx: RunContext, *, check: bool = True):
+    return wp(ctx, "action-scheduler", "run", f"--hooks={QUEUE_HOOK}", check=check)
+
+
+def start_services(ctx: RunContext) -> None:
+    docker_compose(
+        ctx,
+        "--profile",
+        "local",
+        "up",
+        "-d",
+        "--wait",
+        "db",
+        "redis",
+        "wordpress",
+        "middleware",
+        capture_output=False,
+    )
+    docker_compose(
+        ctx,
+        "--profile",
+        "setup",
+        "run",
+        "--rm",
+        "wpcli",
+        capture_output=False,
+    )
+
+
+def reconcile_orders(ctx: RunContext, orders: list[dict]) -> list[dict]:
+    results = []
+    for order in orders:
+        deals = hubspot_api(
+            ctx,
+            "POST",
+            "crm/v3/objects/deals/search",
+            {
+                "filterGroups": [
+                    {
+                        "filters": [
+                            {
+                                "propertyName": "woo_order_sync_key",
+                                "operator": "EQ",
+                                "value": order["sync_key"],
+                            }
+                        ]
+                    }
+                ],
+                "limit": 1,
+            },
+        ).get("results", [])
+        deal_id = deals[0].get("id") if deals else None
+        results.append(
+            {
+                **order,
+                "hubspot_deal_id": deal_id,
+            }
+        )
+    return results
+
 
 
 def poll_hubspot(ctx, obj_type, prop, val, expected_stage=None, timeout=30):
@@ -229,143 +334,3 @@ def poll_hubspot(ctx, obj_type, prop, val, expected_stage=None, timeout=30):
                 return results[0]
         time.sleep(1)
     raise AppError(f"Timed out waiting for {obj_type} ({prop}={val})")
-
-
-@dataclass
-class RunContext:
-    env_file: Path
-    env: dict[str, str]
-    namespace: str
-    secret: str
-
-
-def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Run the WooCommerce-to-HubSpot reliability case study."
-    )
-    parser.add_argument("--env-file", default=str(ROOT / ".env"))
-    return parser.parse_args()
-
-
-def create_context() -> RunContext:
-    args = parse_args()
-    env_file = Path(args.env_file).expanduser().resolve()
-    env = {**load_env_file(env_file), **os.environ}
-    namespace = f"run-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
-    env["HUBSPOT_RUN_NAMESPACE"] = namespace
-    required = (
-        "HUBSPOT_ACCESS_TOKEN",
-        "HUBSPOT_BASE_URL",
-        "HUBSPOT_SOURCE_NAMESPACE",
-        "HUBSPOT_STAGE_PROCESSING",
-        "WOOCOMMERCE_WEBHOOK_SECRET",
-    )
-
-    missing = [key for key in required if not env.get(key)]
-
-    if missing:
-        raise AppError(f"Missing required environment variables: {', '.join(missing)}")
-
-    secret = env["WOOCOMMERCE_WEBHOOK_SECRET"]
-
-    ctx = RunContext(env_file, env, namespace, secret)
-    print(f"==> Run namespace: {namespace}")
-    return ctx
-
-
-
-
-def dispatch_webhooks(ctx: RunContext, *, check: bool = True):
-    return wp(ctx, "action-scheduler", "run", f"--hooks={QUEUE_HOOK}", check=check)
-
-
-def start_services(ctx: RunContext) -> None:
-    print("==> Starting Docker services", flush=True)
-    docker_compose(
-        ctx,
-        "--profile",
-        "local",
-        "up",
-        "-d",
-        "--wait",
-        "db",
-        "redis",
-        "wordpress",
-        "middleware",
-        capture_output=False,
-    )
-    print("==> Running WordPress/WooCommerce setup, including HPOS", flush=True)
-    docker_compose(
-        ctx,
-        "--profile",
-        "setup",
-        "run",
-        "--rm",
-        "wpcli",
-        capture_output=False,
-    )
-    print("==> WordPress setup and HPOS checks completed", flush=True)
-
-
-def reconcile_orders(ctx: RunContext, orders: list[dict]) -> list[dict]:
-    reconciliation = []
-    for order in orders:
-        order_id = order["order_id"]
-        woo_order_id = wp(
-            ctx,
-            "--user=1",
-            "wc",
-            "shop_order",
-            "get",
-            order_id,
-            "--field=id",
-            check=False,
-        ).strip()
-        deals = hubspot_api(
-            ctx,
-            "POST",
-            "crm/v3/objects/deals/search",
-            {
-                "filterGroups": [
-                    {
-                        "filters": [
-                            {
-                                "propertyName": "woo_order_sync_key",
-                                "operator": "EQ",
-                                "value": order["sync_key"],
-                            }
-                        ]
-                    }
-                ],
-                "limit": 1,
-            },
-        ).get("results", [])
-        contacts = hubspot_api(
-            ctx,
-            "POST",
-            "crm/v3/objects/contacts/search",
-            {
-                "filterGroups": [
-                    {
-                        "filters": [
-                            {
-                                "propertyName": "email",
-                                "operator": "EQ",
-                                "value": order["email"],
-                            }
-                        ]
-                    }
-                ],
-                "limit": 1,
-            },
-        ).get("results", [])
-        reconciliation.append(
-            {
-                **order,
-                "woo_order_id": woo_order_id,
-                "hubspot_deal_id": deals[0].get("id") if deals else None,
-                "hubspot_contact_id": contacts[0].get("id") if contacts else None,
-            }
-        )
-    return reconciliation
-

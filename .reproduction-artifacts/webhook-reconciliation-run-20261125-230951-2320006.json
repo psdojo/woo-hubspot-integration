@@ -1,0 +1,72 @@
+[
+  {
+    "order_id": "10",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:10",
+    "order_status": "processing",
+    "woo_order_exists": true,
+    "hubspot_deal_id": "376471116499"
+  },
+  {
+    "order_id": "11",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:11",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "12",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:12",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "13",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:13",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "14",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:14",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "15",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:15",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "16",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:16",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "17",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:17",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "18",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:18",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "19",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:19",
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "20",
+    "sync_key": "woocommerce:run-20261125-230951-2320006:20",
+    "order_status": "processing",
+    "webhook_status": "disabled",
+    "webhook_failure_count": 6,
+    "woo_order_exists": true,
+    "hubspot_deal_id": null
+  }
+]

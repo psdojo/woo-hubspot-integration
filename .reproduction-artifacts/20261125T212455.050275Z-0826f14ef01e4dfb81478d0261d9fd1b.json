@@ -1,0 +1,92 @@
+[
+  {
+    "order_id": "10",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:10",
+    "order_status": "processing",
+    "webhook_status": "active",
+    "webhook_failure_count": 0,
+    "woo_order_id": "10",
+    "hubspot_deal_id": "376639731448"
+  },
+  {
+    "order_id": "11",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:11",
+    "order_status": "processing",
+    "webhook_failure_count": 1,
+    "webhook_status": "active",
+    "woo_order_id": "11",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "12",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:12",
+    "order_status": "processing",
+    "webhook_failure_count": 2,
+    "webhook_status": "active",
+    "woo_order_id": "12",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "13",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:13",
+    "order_status": "processing",
+    "webhook_failure_count": 3,
+    "webhook_status": "active",
+    "woo_order_id": "13",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "14",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:14",
+    "order_status": "processing",
+    "webhook_failure_count": 4,
+    "webhook_status": "active",
+    "woo_order_id": "14",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "15",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:15",
+    "order_status": "processing",
+    "webhook_failure_count": 5,
+    "webhook_status": "active",
+    "woo_order_id": "15",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "16",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:16",
+    "order_status": "processing",
+    "webhook_failure_count": 6,
+    "webhook_status": "active",
+    "woo_order_id": "16",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "17",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:17",
+    "order_status": "processing",
+    "webhook_failure_count": 6,
+    "webhook_status": "disabled",
+    "woo_order_id": "17",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "18",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:18",
+    "order_status": "processing",
+    "webhook_status": "disabled",
+    "webhook_failure_count": 6,
+    "woo_order_id": "18",
+    "hubspot_deal_id": null
+  },
+  {
+    "order_id": "19",
+    "sync_key": "woocommerce:run-20261126-025013-2830177:19",
+    "webhook_status": "active",
+    "order_status": "processing",
+    "webhook_failure_count": 0,
+    "woo_order_id": "19",
+    "hubspot_deal_id": "376553843409"
+  }
+]

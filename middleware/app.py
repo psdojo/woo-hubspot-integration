@@ -21,9 +21,6 @@ HUBSPOT_BASE_URL = os.getenv("HUBSPOT_BASE_URL", "https://api.hubapi.com").rstri
 SOURCE_NAMESPACE = os.getenv("HUBSPOT_SOURCE_NAMESPACE", "woocommerce")
 RUN_NAMESPACE = os.getenv("HUBSPOT_RUN_NAMESPACE", "")
 DEAL_PIPELINE = os.getenv("HUBSPOT_DEAL_PIPELINE")
-DEAL_STAGE = os.getenv("HUBSPOT_DEAL_STAGE")
-HUBSPOT_STAGE_COMPLETED = os.getenv("HUBSPOT_STAGE_COMPLETED")
-HUBSPOT_STAGE_PROCESSING = os.getenv("HUBSPOT_STAGE_PROCESSING")
 DEAL_STAGE_PROCESSING = os.getenv("HUBSPOT_STAGE_PROCESSING")
 DEAL_STAGE_COMPLETED = os.getenv("HUBSPOT_STAGE_COMPLETED")
 REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
@@ -31,15 +28,7 @@ REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
 app = FastAPI()
 
 
-def sync_key_for(order_id):
-    parts = [SOURCE_NAMESPACE]
-    if RUN_NAMESPACE:
-        parts.append(RUN_NAMESPACE)
-    parts.append(str(order_id))
-    return ":".join(parts)
-
-
-# Redis queue
+# Redis
 def get_redis():
     return Redis.from_url(REDIS_URL, decode_responses=False)
 
@@ -48,13 +37,21 @@ def get_queue():
     return Queue("hubspot-order-sync", connection=get_redis())
 
 
-# WooCommerce signature verification
+# Webhook security
 def verify_signature(body: bytes, signature: str) -> bool:
     digest = hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).digest()
     return hmac.compare_digest(base64.b64encode(digest).decode(), signature)
 
 
-# HubSpot API
+# HubSpot sync
+def sync_key_for(order_id):
+    parts = [SOURCE_NAMESPACE]
+    if RUN_NAMESPACE:
+        parts.append(RUN_NAMESPACE)
+    parts.append(str(order_id))
+    return ":".join(parts)
+
+
 def hubspot_request(method, endpoint, **kwargs):
     response = requests.request(
         method,
@@ -68,65 +65,6 @@ def hubspot_request(method, endpoint, **kwargs):
     )
     response.raise_for_status()
     return response.json() if response.content else None
-
-
-def find_object(object_type, property_name, value):
-    result = hubspot_request(
-        "POST",
-        f"/crm/v3/objects/{object_type}/search",
-        json={
-            "filterGroups": [
-                {
-                    "filters": [
-                        {
-                            "propertyName": property_name,
-                            "operator": "EQ",
-                            "value": str(value),
-                        }
-                    ]
-                }
-            ],
-            "properties": [property_name],
-            "limit": 1,
-        },
-    )
-
-    results = result.get("results", [])
-    return results[0]["id"] if results else None
-
-
-def upsert_object(object_type, property_name, value, properties):
-    object_id = find_object(object_type, property_name, value)
-
-    endpoint = f"/crm/v3/objects/{object_type}"
-    if object_id:
-        endpoint += f"/{object_id}"
-
-    result = hubspot_request(
-        "PATCH" if object_id else "POST", endpoint, json={"properties": properties}
-    )
-
-    return object_id or result["id"]
-
-
-def upsert_contact(order):
-    billing = order.get("billing", {})
-    email = billing.get("email")
-
-    if not email:
-        return None
-
-    return upsert_object(
-        "contacts",
-        "email",
-        email,
-        {
-            "email": email,
-            "firstname": billing.get("first_name", ""),
-            "lastname": billing.get("last_name", ""),
-            "phone": billing.get("phone", ""),
-        },
-    )
 
 
 def upsert_deal(order):
@@ -149,44 +87,48 @@ def upsert_deal(order):
         properties["dealstage"] = DEAL_STAGE_COMPLETED
     elif DEAL_STAGE_PROCESSING:
         properties["dealstage"] = DEAL_STAGE_PROCESSING
-    elif DEAL_STAGE:
-        properties["dealstage"] = DEAL_STAGE
 
-    return upsert_object("deals", "woo_order_sync_key", sync_key, properties)
-
-
-def associate_contact_and_deal(deal_id, contact_id):
-    hubspot_request(
-        "PUT", f"/crm/v4/objects/deals/{deal_id}/associations/contacts/{contact_id}/3"
+    result = hubspot_request(
+        "POST",
+        "/crm/v3/objects/deals/search",
+        json={
+            "filterGroups": [
+                {
+                    "filters": [
+                        {
+                            "propertyName": "woo_order_sync_key",
+                            "operator": "EQ",
+                            "value": sync_key,
+                        }
+                    ]
+                }
+            ],
+            "properties": ["woo_order_sync_key"],
+            "limit": 1,
+        },
     )
 
+    matches = result.get("results", [])
+    object_id = matches[0]["id"] if matches else None
+    endpoint = "/crm/v3/objects/deals"
+    if object_id:
+        endpoint += f"/{object_id}"
 
-def archive_deal(order):
-    sync_key = sync_key_for(order["id"])
-    deal_id = find_object("deals", "woo_order_sync_key", sync_key)
+    result = hubspot_request(
+        "PATCH" if object_id else "POST", endpoint, json={"properties": properties}
+    )
 
-    if deal_id:
-        hubspot_request("DELETE", f"/crm/v3/objects/deals/{deal_id}")
+    return object_id or result["id"]
 
 
 # Background job
 def process_order(topic, order):
-    if topic == "order.deleted":
-        archive_deal(order)
-        return
-
     if topic not in ("order.created", "order.updated"):
         return
 
-    if not order.get("billing", {}).get("email"):
-        print(f"Skipping order {order.get('id')}: missing customer email")
-        return
+    upsert_deal(order)
 
-    contact_id = upsert_contact(order)
-    deal_id = upsert_deal(order)
-    associate_contact_and_deal(deal_id, contact_id)
-
-    print(f"Synced WooCommerce order {order['id']}")
+    print(f"Synced WooCommerce order {order['id']} as a deal")
 
 
 # Webhook endpoint
@@ -210,7 +152,7 @@ async def receive_webhook(request: Request):
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid JSON")
 
-    if topic not in ("order.created", "order.updated", "order.deleted"):
+    if topic not in ("order.created", "order.updated"):
         return {"status": "ignored"}
 
     try:

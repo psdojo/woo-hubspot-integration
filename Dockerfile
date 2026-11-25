@@ -12,9 +12,9 @@ RUN pip install --no-cache-dir \
     rq==2.3.3 \
     requests==2.32.3
 
-COPY helpers.py .
+COPY utils.py .
 COPY middleware/app.py ./app.py
 
 EXPOSE 3000
 
-CMD ["python", "app.py"]
+CMD ["python", "main.py"]
