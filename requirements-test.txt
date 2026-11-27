@@ -1,4 +1,1 @@
 pytest>=8,<10
-httpx>=0.27,<1
-testcontainers>=4,<5
-wiremock>=2,<3

@@ -1,0 +1,10 @@
+#cloud-config
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - python3
+  - git
+runcmd:
+  - [systemctl, enable, --now, docker]
+  - [usermod, -aG, docker, azureuser]

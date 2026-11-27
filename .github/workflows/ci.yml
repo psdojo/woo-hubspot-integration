@@ -1,30 +1,57 @@
-name: Continuous Integration
+name: CI
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
   pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  unit:
+    name: Python unit tests
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: 26
-          cache: 'npm'
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m pytest
 
-      - name: Install dependencies
-        run: npm ci
+  mock-case-study:
+    name: Local mock case study
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Compose configuration
+        run: docker compose --env-file .env.mock config --quiet
+      - name: Run against WireMock
+        run: python3 main.py --env-file .env.mock
+      - name: Check generated report
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
 
-      - name: Run Integration Tests
-        run: npm test
-        env:
-          HUBSPOT_ACCESS_TOKEN: "ci-dummy-token"
+          reports = sorted(Path("artifacts").glob("*.json"))
+          assert reports, "The case study did not produce a report"
+          orders = json.loads(reports[-1].read_text())
+          assert len(orders) >= 3, f"Expected scenario orders, got {len(orders)}"
+          assert any(order.get("webhook_failure_count", 0) > 0 for order in orders)
+          assert any(order.get("hubspot_deal_id") for order in orders)
+          PY
+      - name: Upload case-study report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mock-case-study-report
+          path: artifacts/*.json
+          if-no-files-found: ignore

@@ -10,17 +10,171 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
-ARTIFACTS = ROOT / ".reproduction-artifacts"
-WEBHOOK_URL = "http://middleware:3000/webhooks/woocommerce"
-QUEUE_HOOK = "woocommerce_deliver_webhook_async"
+ARTIFACTS = ROOT / "artifacts"
 
 
 class AppError(RuntimeError):
     pass
 
+
+@dataclass
+class RunContext:
+    env_file: Path
+    env: dict[str, str]
+    namespace: str
+    secret: str
+    middleware_stopped: bool = False
+
+def create_context() -> RunContext:
+    args = parse_args()
+    env_file = Path(args.env_file).expanduser().resolve()
+    env = {**load_env_file(env_file), **os.environ}
+    namespace = env.get("HUBSPOT_RUN_NAMESPACE") or (
+        f"run-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    )
+    env["HUBSPOT_RUN_NAMESPACE"] = namespace
+    required = (
+        "WORDPRESS_URL",
+        "WOOCOMMERCE_WEBHOOK_SECRET",
+        "HUBSPOT_ACCESS_TOKEN",
+        "HUBSPOT_BASE_URL",
+        "HUBSPOT_SOURCE_NAMESPACE",
+        "WEBHOOK_URL",
+        "QUEUE_HOOK",
+    )
+
+    missing = [key for key in required if not env.get(key)]
+
+    if missing:
+        raise AppError(f"Missing required environment variables: {', '.join(missing)}")
+
+    secret = env["WOOCOMMERCE_WEBHOOK_SECRET"]
+
+    ctx = RunContext(env_file, env, namespace, secret)
+    return ctx
+
+
+def get_webhook_url(ctx: RunContext) -> str:
+    return ctx.env["WEBHOOK_URL"]
+
+
+def _azure_management_token() -> str:
+    query = urlencode(
+        {
+            "api-version": "2018-02-01",
+            "resource": "https://management.azure.com/",
+        }
+    )
+    request = Request(
+        f"http://169.254.169.254/metadata/identity/oauth2/token?{query}",
+        headers={"Metadata": "true"},
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))["access_token"]
+    except Exception as exc:
+        raise AppError(f"Could not get an Azure managed-identity token: {exc}") from exc
+
+
+def _azure_container_app_action(ctx: RunContext, action: str) -> None:
+    if action not in {"start", "stop"}:
+        raise AppError(f"Unsupported Azure Container App action: {action}")
+
+    required = (
+        "AZURE_SUBSCRIPTION_ID",
+        "AZURE_RESOURCE_GROUP",
+        "AZURE_CONTAINER_APP_NAME",
+    )
+    missing = [key for key in required if not ctx.env.get(key)]
+    if missing:
+        raise AppError(
+            f"Missing Azure middleware settings: {', '.join(missing)}"
+        )
+
+    subscription = ctx.env["AZURE_SUBSCRIPTION_ID"]
+    resource_group = ctx.env["AZURE_RESOURCE_GROUP"]
+    app_name = ctx.env["AZURE_CONTAINER_APP_NAME"]
+    url = (
+        "https://management.azure.com/subscriptions/"
+        f"{subscription}/resourceGroups/{resource_group}/providers/Microsoft.App/"
+        f"containerApps/{app_name}/{action}?api-version=2026-01-01"
+    )
+
+    for attempt in range(12):
+        request = Request(
+            url,
+            data=b"",
+            headers={
+                "Authorization": f"Bearer {_azure_management_token()}",
+                "Content-Length": "0",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=60):
+                return
+        except HTTPError as exc:
+            if exc.code != 403 or attempt == 11:
+                detail = exc.read().decode("utf-8", errors="replace")
+                raise AppError(
+                    f"Azure Container App {action} failed ({exc.code}): {detail}"
+                ) from exc
+            time.sleep(5)
+        except Exception as exc:
+            raise AppError(f"Azure Container App {action} failed: {exc}") from exc
+
+
+def _wait_for_middleware(ctx: RunContext, *, available: bool, timeout: int = 120):
+    base_url = ctx.env.get("MIDDLEWARE_URL", "").rstrip("/")
+    if not base_url:
+        raise AppError("MIDDLEWARE_URL is required to control Azure middleware")
+
+    health_url = f"{base_url}/health"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with urlopen(health_url, timeout=3) as response:
+                is_available = response.status == 200
+        except (HTTPError, URLError, TimeoutError, OSError):
+            is_available = False
+
+        if is_available == available:
+            return
+        time.sleep(2)
+
+    state = "healthy" if available else "unavailable"
+    raise AppError(f"Azure middleware did not become {state} within {timeout}s")
+
+
+def set_middleware_available(ctx: RunContext, *, available: bool) -> None:
+    profiles = {
+        profile.strip()
+        for profile in ctx.env.get("COMPOSE_PROFILES", "").split(",")
+        if profile.strip()
+    }
+
+    if "prod" in profiles:
+        if not available:
+            _wait_for_middleware(ctx, available=True)
+        _azure_container_app_action(ctx, "start" if available else "stop")
+        ctx.middleware_stopped = not available
+        _wait_for_middleware(ctx, available=available)
+        return
+
+    if "local" not in profiles:
+        raise AppError("COMPOSE_PROFILES must include 'local' or 'prod'")
+
+    if available:
+        docker_compose(ctx, "up", "-d", "--wait", "middleware")
+        ctx.middleware_stopped = False
+    else:
+        docker_compose(ctx, "stop", "middleware")
+        ctx.middleware_stopped = True
 
 def get_webhook_failure_count(ctx: RunContext, webhook_id: str) -> int:
     result = wp(
@@ -134,7 +288,7 @@ def wp(target, *args, check=True, **kwargs):
         "--rm",
         "-T",
         "-e",
-        f"WEBHOOK_URL={WEBHOOK_URL}",
+        f"WEBHOOK_URL={env['WEBHOOK_URL']}",
         "-e",
         f"HTTP_HOST={site_url.split('://', 1)[-1].split('/', 1)[0]}",
         "wpcli",
@@ -143,6 +297,58 @@ def wp(target, *args, check=True, **kwargs):
         *cmd_args,
         check=check,
         timeout=120,
+    )
+
+
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Run the WooCommerce webhook delivery case study."
+    )
+    parser.add_argument("--env-file", default=str(ROOT / ".env"))
+    return parser.parse_args()
+
+
+
+
+
+
+def dispatch_webhooks(ctx: RunContext, *, check: bool = True):
+    return wp(
+        ctx,
+        "action-scheduler",
+        "run",
+        f"--hooks={ctx.env['QUEUE_HOOK']}",
+        check=check,
+    )
+
+
+def start_services(ctx: RunContext) -> None:
+    profiles = {
+        profile.strip()
+        for profile in ctx.env.get("COMPOSE_PROFILES", "").split(",")
+        if profile.strip()
+    }
+    if profiles not in ({"local"}, {"prod"}):
+        raise AppError("Set COMPOSE_PROFILES to exactly 'local' or 'prod'")
+    services = ["db", "wordpress"]
+    if "local" in profiles:
+        services.extend(["mock-hubspot", "redis", "middleware"])
+    docker_compose(
+        ctx,
+        "up",
+        "-d",
+        "--wait",
+        *services,
+        capture_output=False,
+    )
+    docker_compose(
+        ctx,
+        "run",
+        "--rm",
+        "wpcli",
+        capture_output=False,
     )
 
 
@@ -171,7 +377,7 @@ def upsert_webhook(ctx, name, topic):
         "create",
         f"--name={name}",
         f"--topic={topic}",
-        f"--delivery_url={WEBHOOK_URL}",
+        f"--delivery_url={ctx.env['WEBHOOK_URL']}",
         f"--secret={ctx.secret}",
         "--status=active",
         "--porcelain",
@@ -209,76 +415,6 @@ def hubspot_api(ctx, method, endpoint, payload=None, timeout=30):
         return json.loads(response.read().decode("utf-8") or "{}")
 
 
-@dataclass
-class RunContext:
-    env_file: Path
-    env: dict[str, str]
-    namespace: str
-    secret: str
-
-
-def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Run the WooCommerce webhook delivery case study."
-    )
-    parser.add_argument("--env-file", default=str(ROOT / ".env"))
-    return parser.parse_args()
-
-
-def create_context() -> RunContext:
-    args = parse_args()
-    env_file = Path(args.env_file).expanduser().resolve()
-    env = {**load_env_file(env_file), **os.environ}
-    namespace = f"run-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
-    env["HUBSPOT_RUN_NAMESPACE"] = namespace
-    required = (
-        "WORDPRESS_URL",
-        "WOOCOMMERCE_WEBHOOK_SECRET",
-        "HUBSPOT_ACCESS_TOKEN",
-        "HUBSPOT_BASE_URL",
-        "HUBSPOT_SOURCE_NAMESPACE",
-    )
-
-    missing = [key for key in required if not env.get(key)]
-
-    if missing:
-        raise AppError(f"Missing required environment variables: {', '.join(missing)}")
-
-    secret = env["WOOCOMMERCE_WEBHOOK_SECRET"]
-
-    ctx = RunContext(env_file, env, namespace, secret)
-    return ctx
-
-
-
-
-def dispatch_webhooks(ctx: RunContext, *, check: bool = True):
-    return wp(ctx, "action-scheduler", "run", f"--hooks={QUEUE_HOOK}", check=check)
-
-
-def start_services(ctx: RunContext) -> None:
-    docker_compose(
-        ctx,
-        "--profile",
-        "local",
-        "up",
-        "-d",
-        "--wait",
-        "db",
-        "redis",
-        "wordpress",
-        "middleware",
-        capture_output=False,
-    )
-    docker_compose(
-        ctx,
-        "--profile",
-        "setup",
-        "run",
-        "--rm",
-        "wpcli",
-        capture_output=False,
-    )
 
 
 def reconcile_orders(ctx: RunContext, orders: list[dict]) -> list[dict]:

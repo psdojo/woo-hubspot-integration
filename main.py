@@ -8,25 +8,16 @@ import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from utils import (
-    ARTIFACTS,
-    AppError,
-    create_context,
-    create_order,
-    dispatch_webhooks,
-    docker_compose,
-    get_order_status,
-    get_webhook_failure_count,
-    poll_hubspot,
-    reconcile_orders,
-    start_services,
-    upsert_webhook,
-    wp,
-)
+from utils import (ARTIFACTS, AppError, create_context, create_order,
+                   dispatch_webhooks, docker_compose, get_order_status,
+                   get_webhook_failure_count, poll_hubspot, reconcile_orders,
+                   set_middleware_available, start_services, upsert_webhook,
+                   wp)
 
 
 def main() -> int:
     # Load run settings, then start the isolated WordPress and middleware stack.
+
     ctx = create_context()
 
     try:
@@ -59,7 +50,7 @@ def main() -> int:
         orders.append(order)
 
         # Stop middleware so subsequent webhook deliveries fail and accumulate failures.
-        docker_compose(ctx, "stop", "middleware")
+        set_middleware_available(ctx, available=False)
 
         for attempt in range(1, 9):
             order = create_order(ctx)
@@ -94,7 +85,7 @@ def main() -> int:
                 break
 
         # Restore middleware, reactivate the webhook, and record the recovery order.
-        docker_compose(ctx, "up", "-d", "--wait", "middleware")
+        set_middleware_available(ctx, available=True)
 
         wp(ctx, "--user=1", "wc", "webhook", "update", webhook_id, "--status=active")
 
@@ -129,6 +120,11 @@ def main() -> int:
             raise AppError(f"Scenario failed: {exc}") from exc
         raise
     finally:
+        if ctx.middleware_stopped:
+            try:
+                set_middleware_available(ctx, available=True)
+            except Exception as exc:
+                print(f"WARNING: Could not restore middleware: {exc}", file=sys.stderr)
         # Always tear down this run's Docker resources.
         print(f"Cleaning up environment: {ctx.namespace}")
         docker_compose(ctx, "down", "--volumes", "--remove-orphans", check=False)

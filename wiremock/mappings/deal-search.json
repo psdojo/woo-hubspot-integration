@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/crm/v3/objects/deals/search"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "total": 1,
+      "results": [
+        {
+          "id": "mock-deal-1",
+          "properties": {
+            "woo_order_sync_key": "mock",
+            "dealstage": "appointmentscheduled"
+          }
+        }
+      ]
+    }
+  }
+}

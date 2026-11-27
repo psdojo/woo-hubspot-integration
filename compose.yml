@@ -1,13 +1,13 @@
 x-wp-db-env: &wp-db-env
   WORDPRESS_DB_HOST: db:3306
-  WORDPRESS_DB_NAME: ${MYSQL_DATABASE:-wordpress}
-  WORDPRESS_DB_USER: ${MYSQL_USER:-wordpress}
-  WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-wordpress_test_password}
+  WORDPRESS_DB_NAME: ${MYSQL_DATABASE:-db}
+  WORDPRESS_DB_USER: ${MYSQL_USER:-username}
+  WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-password}
 
 services:
   mock-hubspot:
     image: wiremock/wiremock:3.13.1
-    profiles: ["local", "mock"]
+    profiles: ["local"]
     restart: "no"
     read_only: true
     tmpfs:
@@ -15,17 +15,18 @@ services:
     ports:
       - "8089:8080"
     volumes:
-      - ./mock-hubspot:/home/wiremock:ro
+      - ./wiremock:/home/wiremock:ro
 
   db:
     image: mysql:8.4.3
+    profiles: ["local", "prod"]
     restart: "no"
     command: --mysql-native-password=ON
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_test_password}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-wordpress}
-      MYSQL_USER: ${MYSQL_USER:-wordpress}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-wordpress_test_password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-db}
+      MYSQL_USER: ${MYSQL_USER:-username}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-password}
     tmpfs:
       - /var/lib/mysql
     healthcheck:
@@ -38,14 +39,15 @@ services:
       start_period: 10s
 
   wordpress:
-    image: wordpress-woo-test:7.1.2-woo-11.2.1
+    image: wordpress-woo
+    profiles: ["local", "prod"]
     build:
       context: ./wordpress
       dockerfile: Dockerfile
     pull_policy: never
     restart: "no"
     ports:
-      - "80"
+      - "${WORDPRESS_HOST_PORT:-8080}:80"
     volumes:
       - ./wordpress/mu-plugins:/var/www/html/wp-content/mu-plugins
     environment: *wp-db-env
@@ -61,7 +63,7 @@ services:
     build:
       context: ./wpcli
       dockerfile: Dockerfile
-    image: wordpress-woo-cli:case-study-v1
+    image: wpcli-woo
     pull_policy: never
     profiles: ["setup"]
     user: "33:33"
@@ -91,6 +93,7 @@ services:
 
   redis:
     image: redis:7.4.2-alpine
+    profiles: ["local"]
     restart: "no"
     tmpfs:
       - /data
@@ -101,22 +104,26 @@ services:
       retries: 20
 
   middleware:
-    image: woo-hubspot-middleware:case-study-v1
+    image: woo-hubspot-middleware
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: middleware/Dockerfile
     pull_policy: never
-    profiles: ["local", "mock"]
+    profiles: ["local"]
     restart: "no"
     init: true
-    env_file:
-      - .env
     environment:
       PORT: "3000"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      HUBSPOT_ACCESS_TOKEN: ${HUBSPOT_ACCESS_TOKEN:?Set HUBSPOT_ACCESS_TOKEN}
+      HUBSPOT_BASE_URL: ${HUBSPOT_CONTAINER_BASE_URL:-${HUBSPOT_BASE_URL:-https://api.hubapi.com}}
+      WOOCOMMERCE_WEBHOOK_SECRET: ${WOOCOMMERCE_WEBHOOK_SECRET:?Set WOOCOMMERCE_WEBHOOK_SECRET}
       HUBSPOT_RUN_NAMESPACE: ${HUBSPOT_RUN_NAMESPACE:-}
       HUBSPOT_SOURCE_NAMESPACE: ${HUBSPOT_SOURCE_NAMESPACE:-}
+      HUBSPOT_DEAL_PIPELINE: ${HUBSPOT_DEAL_PIPELINE:-}
+      HUBSPOT_STAGE_PROCESSING: ${HUBSPOT_STAGE_PROCESSING:-}
+      HUBSPOT_STAGE_COMPLETED: ${HUBSPOT_STAGE_COMPLETED:-}
     ports:
       - "3000"
     depends_on:
