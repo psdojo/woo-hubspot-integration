@@ -1,11 +1,14 @@
+from __future__ import annotations
+
 import base64
 import hashlib
 import hmac
 import multiprocessing
 import os
 import time
+from typing import Any
 
-import requests
+import requests  # type: ignore[import-untyped]
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from redis import Redis
@@ -29,11 +32,11 @@ app = FastAPI()
 
 
 # Redis
-def get_redis():
+def get_redis() -> Redis:
     return Redis.from_url(REDIS_URL, decode_responses=False)
 
 
-def get_queue():
+def get_queue() -> Queue:
     return Queue("hubspot-order-sync", connection=get_redis())
 
 
@@ -44,7 +47,7 @@ def verify_signature(body: bytes, signature: str) -> bool:
 
 
 # HubSpot sync
-def sync_key_for(order_id):
+def sync_key_for(order_id: int | str) -> str:
     parts = [SOURCE_NAMESPACE]
     if RUN_NAMESPACE:
         parts.append(RUN_NAMESPACE)
@@ -52,7 +55,7 @@ def sync_key_for(order_id):
     return ":".join(parts)
 
 
-def hubspot_request(method, endpoint, **kwargs):
+def hubspot_request(method: str, endpoint: str, **kwargs: Any) -> Any:
     response = requests.request(
         method,
         f"{HUBSPOT_BASE_URL}{endpoint}",
@@ -67,7 +70,7 @@ def hubspot_request(method, endpoint, **kwargs):
     return response.json() if response.content else None
 
 
-def upsert_deal(order):
+def upsert_deal(order: dict[str, Any]) -> str:
     order_id = order["id"]
     sync_key = sync_key_for(order_id)
 
@@ -118,11 +121,11 @@ def upsert_deal(order):
         "PATCH" if object_id else "POST", endpoint, json={"properties": properties}
     )
 
-    return object_id or result["id"]
+    return str(object_id or result["id"])
 
 
 # Background job
-def process_order(topic, order):
+def process_order(topic: str, order: dict[str, Any]) -> None:
     if topic not in ("order.created", "order.updated"):
         return
 
@@ -133,13 +136,13 @@ def process_order(topic, order):
 
 # Webhook endpoint
 @app.get("/health")
-def health():
+def health() -> dict[str, str]:
     get_redis().ping()
     return {"status": "ok"}
 
 
 @app.post("/webhooks/woocommerce", status_code=202)
-async def receive_webhook(request: Request):
+async def receive_webhook(request: Request) -> dict[str, str]:
     body = await request.body()
     signature = request.headers.get("X-WC-Webhook-Signature", "")
     topic = request.headers.get("X-WC-Webhook-Topic", "")
@@ -172,17 +175,17 @@ async def receive_webhook(request: Request):
 
 
 # Process management
-def run_api():
+def run_api() -> None:
     uvicorn.run(app, host="0.0.0.0", port=PORT)
 
 
-def run_worker():
+def run_worker() -> None:
     redis = get_redis()
     queue = Queue("hubspot-order-sync", connection=redis)
     Worker([queue], connection=redis).work(with_scheduler=False)
 
 
-def main():
+def main() -> None:
     context = multiprocessing.get_context("spawn")
     processes = [
         context.Process(target=run_api, name="api"),

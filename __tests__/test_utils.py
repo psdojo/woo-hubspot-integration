@@ -1,11 +1,15 @@
+from __future__ import annotations
+
 from argparse import Namespace
+import os
+from pathlib import Path
 
 import pytest
 
 import utils
 
 
-def test_load_env_file_parses_common_values(tmp_path):
+def test_load_env_file_parses_common_values(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(
         "# comment\nexport FIRST=plain\nSECOND='quoted value'\nTHIRD=value # note\n"
@@ -18,21 +22,21 @@ def test_load_env_file_parses_common_values(tmp_path):
     }
 
 
-def test_main_defaults_to_dotenv(monkeypatch):
+def test_main_defaults_to_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.argv", ["main.py"])
 
     assert utils.parse_args().env_file == str(utils.ROOT / ".env")
 
 
-def test_main_accepts_explicit_env_file(monkeypatch):
+def test_main_accepts_explicit_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.argv", ["main.py", "--env-file", ".env.mock"])
 
     assert utils.parse_args().env_file == ".env.mock"
 
 
 def test_create_context_uses_env_namespace_and_validates_values(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text("unused=value\n")
     values = {
@@ -47,7 +51,7 @@ def test_create_context_uses_env_namespace_and_validates_values(
     }
     monkeypatch.setattr(utils, "parse_args", lambda: Namespace(env_file=str(env_file)))
     monkeypatch.setattr(utils, "load_env_file", lambda _path: values)
-    monkeypatch.setattr(utils.os, "environ", {})
+    monkeypatch.setattr(os, "environ", {})
 
     ctx = utils.create_context()
 
@@ -55,18 +59,20 @@ def test_create_context_uses_env_namespace_and_validates_values(
     assert ctx.secret == "test-secret"
 
 
-def test_create_context_reports_missing_required_values(tmp_path, monkeypatch):
+def test_create_context_reports_missing_required_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text("unused=value\n")
     monkeypatch.setattr(utils, "parse_args", lambda: Namespace(env_file=str(env_file)))
     monkeypatch.setattr(utils, "load_env_file", lambda _path: {})
-    monkeypatch.setattr(utils.os, "environ", {})
+    monkeypatch.setattr(os, "environ", {})
 
     with pytest.raises(utils.AppError, match="Missing required environment variables"):
         utils.create_context()
 
 
-def test_start_services_starts_only_the_prod_stack(monkeypatch):
+def test_start_services_starts_only_the_prod_stack(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = utils.RunContext(
         env_file=utils.ROOT / ".env",
         env={"COMPOSE_PROFILES": "prod"},
@@ -78,11 +84,11 @@ def test_start_services_starts_only_the_prod_stack(monkeypatch):
 
     utils.start_services(ctx)
 
-    assert calls[0][1:] == ("up", "-d", "--wait", "db", "wordpress")
+    assert calls[0][1:] == ("up", "-d", "--wait", "db", "wordpress", "redis", "middleware")
     assert calls[1][1:] == ("run", "--rm", "wpcli")
 
 
-def test_start_services_starts_mock_services_for_local(monkeypatch):
+def test_start_services_starts_mock_services_for_local(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = utils.RunContext(
         env_file=utils.ROOT / ".env.mock",
         env={"COMPOSE_PROFILES": "local"},
@@ -100,7 +106,51 @@ def test_start_services_starts_mock_services_for_local(monkeypatch):
         "--wait",
         "db",
         "wordpress",
-        "mock-hubspot",
         "redis",
         "middleware",
+        "mock-hubspot",
     )
+
+
+def test_get_azure_vm_metadata_returns_safe_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw_metadata = {
+        "vmId": "test-vm-id",
+        "vmScaleSetName": "test-vmss",
+        "vmSize": "Standard_B2ls_v2",
+        "location": "centralindia",
+        "zone": "1",
+        "osType": "Linux",
+        "subscriptionId": "secret-sub-id",
+        "resourceGroupName": "secret-rg",
+        "storageProfile": {
+            "imageReference": {
+                "offer": "0001-com-ubuntu-server-jammy",
+                "sku": "22_04-lts-gen2",
+                "version": "latest",
+            }
+        },
+    }
+
+    class MockResponse:
+        def __enter__(self) -> MockResponse:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def read(self) -> bytes:
+            import json
+            return json.dumps(raw_metadata).encode("utf-8")
+
+    monkeypatch.setattr(utils, "urlopen", lambda *args, **kwargs: MockResponse())
+    safe = utils.get_azure_vm_metadata()
+    assert safe == {
+        "vmId": "test-vm-id",
+        "provider": "Azure",
+        "vmScaleSetName": "test-vmss",
+        "vmSize": "Standard_B2ls_v2",
+        "location": "centralindia",
+        "zone": "1",
+        "osType": "Linux",
+        "image": "0001-com-ubuntu-server-jammy:22_04-lts-gen2:latest",
+    }

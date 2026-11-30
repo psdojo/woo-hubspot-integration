@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
@@ -57,6 +57,28 @@ def create_context() -> RunContext:
     ctx = RunContext(env_file, env, namespace, secret)
     return ctx
 
+def get_azure_vm_metadata() -> dict[str, Any] | None:
+    url = "http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01"
+    request = Request(url, headers={"Metadata": "true"})
+    try:
+        with urlopen(request, timeout=2) as response:
+            raw = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        return None
+
+    img = raw.get("storageProfile", {}).get("imageReference", {})
+    return {
+        "vmId": raw.get("vmId"),
+        "provider": "Azure",
+        "vmScaleSetName": raw.get("vmScaleSetName") or None,
+        "vmSize": raw.get("vmSize"),
+        "location": raw.get("location"),
+        "zone": raw.get("zone") or None,
+        "osType": raw.get("osType"),
+        "image": f"{img.get('offer')}:{img.get('sku')}:{img.get('version')}".strip(":"),
+    }
+
+
 
 def get_webhook_url(ctx: RunContext) -> str:
     return ctx.env["WEBHOOK_URL"]
@@ -98,7 +120,7 @@ def get_order_status(ctx: RunContext, order_id: str) -> str:
     ).strip()
 
 
-def load_env_file(path):
+def load_env_file(path: Path) -> dict[str, str]:
     if not path.is_file():
         raise AppError(f"Environment file not found: {path}")
 
@@ -122,8 +144,14 @@ def load_env_file(path):
 
 
 def docker_compose(
-    target, *args, capture_output=True, input_data=None, check=True, timeout=600, **kwargs
-):
+    target: Any,
+    *args: Any,
+    capture_output: bool = True,
+    input_data: str | bytes | None = None,
+    check: bool = True,
+    timeout: int = 600,
+    **kwargs: Any,
+) -> str:
     if hasattr(target, "env_file"):
         env_file = target.env_file
         env = target.env
@@ -169,7 +197,7 @@ def docker_compose(
     return (result.stdout or "").strip()
 
 
-def wp(target, *args, check=True, **kwargs):
+def wp(target: Any, *args: Any, check: bool = True, **kwargs: Any) -> str:
     if hasattr(target, "env_file"):
         env_file = target.env_file
         env = target.env
@@ -205,7 +233,7 @@ def wp(target, *args, check=True, **kwargs):
 
 
 
-def parse_args():
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run the WooCommerce webhook delivery case study."
     )
@@ -217,7 +245,7 @@ def parse_args():
 
 
 
-def dispatch_webhooks(ctx: RunContext, *, check: bool = True):
+def dispatch_webhooks(ctx: RunContext, *, check: bool = True) -> str:
     return wp(
         ctx,
         "action-scheduler",
@@ -255,7 +283,7 @@ def start_services(ctx: RunContext) -> None:
     )
 
 
-def upsert_webhook(ctx, name, topic):
+def upsert_webhook(ctx: RunContext, name: str, topic: str) -> str:
     raw = wp(ctx, "--user=1", "wc", "webhook", "list", "--format=json")
     for hook in json.loads(raw or "[]"):
         if hook.get("name") == name:
@@ -290,7 +318,7 @@ def upsert_webhook(ctx, name, topic):
 
 
 
-def create_order(ctx, status="processing") -> dict:
+def create_order(ctx: RunContext, status: str = "processing") -> dict[str, Any]:
     order_id = wp(
         ctx,
         "--user=1",
@@ -306,7 +334,13 @@ def create_order(ctx, status="processing") -> dict:
     }
 
 
-def hubspot_api(ctx, method, endpoint, payload=None, timeout=30):
+def hubspot_api(
+    ctx: RunContext,
+    method: str,
+    endpoint: str,
+    payload: dict[str, Any] | list[Any] | None = None,
+    timeout: int = 30,
+) -> dict[str, Any]:
     url = f"{ctx.env['HUBSPOT_BASE_URL'].rstrip('/')}/{endpoint.lstrip('/')}"
     headers = {
         "Authorization": f"Bearer {ctx.env['HUBSPOT_ACCESS_TOKEN']}",
@@ -315,12 +349,12 @@ def hubspot_api(ctx, method, endpoint, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = Request(url, data=data, headers=headers, method=method)
     with urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8") or "{}")
+        return cast(dict[str, Any], json.loads(response.read().decode("utf-8") or "{}"))
 
 
 
 
-def reconcile_orders(ctx: RunContext, orders: list[dict]) -> list[dict]:
+def reconcile_orders(ctx: RunContext, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
     results = []
     for order in orders:
         deals = hubspot_api(
@@ -353,7 +387,14 @@ def reconcile_orders(ctx: RunContext, orders: list[dict]) -> list[dict]:
 
 
 
-def poll_hubspot(ctx, obj_type, prop, val, expected_stage=None, timeout=30):
+def poll_hubspot(
+    ctx: RunContext,
+    obj_type: str,
+    prop: str,
+    val: Any,
+    expected_stage: str | None = None,
+    timeout: int = 30,
+) -> dict[str, Any]:
     payload = {
         "filterGroups": [
             {"filters": [{"propertyName": prop, "operator": "EQ", "value": str(val)}]}
@@ -370,6 +411,6 @@ def poll_hubspot(ctx, obj_type, prop, val, expected_stage=None, timeout=30):
                 not expected_stage
                 or results[0].get("properties", {}).get("dealstage") == expected_stage
             ):
-                return results[0]
+                return cast(dict[str, Any], results[0])
         time.sleep(1)
     raise AppError(f"Timed out waiting for {obj_type} ({prop}={val})")

@@ -16,6 +16,7 @@ from utils import (
     create_order,
     dispatch_webhooks,
     docker_compose,
+    get_azure_vm_metadata,
     get_order_status,
     get_webhook_failure_count,
     poll_hubspot,
@@ -114,6 +115,17 @@ def main() -> int:
         # Compare every WooCommerce order with its HubSpot deal and save the report.
         reconciliation = reconcile_orders(ctx, orders)
 
+        vm_info = get_azure_vm_metadata()
+        if vm_info:
+            print(
+                f"Verified Azure VM: vmId={vm_info.get('vmId')}, size={vm_info.get('vmSize')}"
+            )
+
+        payload = {
+            "metadata": vm_info,
+            "reconciliation": reconciliation,
+        }
+
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         # Use exclusive creation and retry on a name collision to avoid overwriting reports.
@@ -121,16 +133,15 @@ def main() -> int:
             report_file = ARTIFACTS / f"{timestamp}-{uuid4().hex}.json"
             try:
                 with report_file.open("x", encoding="utf-8") as artifact:
-                    json.dump(reconciliation, artifact, indent=2)
+                    json.dump(payload, artifact, indent=2)
                 break
             except FileExistsError:
                 continue
+
         print(f"\nArtifact saved: {report_file}")
-        print("\n=== System Info ===")
-        print(f"OS: {platform.system()} {platform.release()} ({platform.machine()})")
-        print(f"Python: {platform.python_version()}")
         print("\n=== Artifact Content ===")
-        print(json.dumps(reconciliation, indent=2))
+        print(json.dumps(payload, indent=2))
+
 
     except Exception as exc:
         if not isinstance(exc, AppError):
