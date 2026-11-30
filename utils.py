@@ -10,8 +10,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from typing import Any
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
@@ -63,94 +62,6 @@ def get_webhook_url(ctx: RunContext) -> str:
     return ctx.env["WEBHOOK_URL"]
 
 
-def _azure_management_token() -> str:
-    query = urlencode(
-        {
-            "api-version": "2018-02-01",
-            "resource": "https://management.azure.com/",
-        }
-    )
-    request = Request(
-        f"http://169.254.169.254/metadata/identity/oauth2/token?{query}",
-        headers={"Metadata": "true"},
-    )
-    try:
-        with urlopen(request, timeout=5) as response:
-            return json.loads(response.read().decode("utf-8"))["access_token"]
-    except Exception as exc:
-        raise AppError(f"Could not get an Azure managed-identity token: {exc}") from exc
-
-
-def _azure_container_app_action(ctx: RunContext, action: str) -> None:
-    if action not in {"start", "stop"}:
-        raise AppError(f"Unsupported Azure Container App action: {action}")
-
-    required = (
-        "AZURE_SUBSCRIPTION_ID",
-        "AZURE_RESOURCE_GROUP",
-        "AZURE_CONTAINER_APP_NAME",
-    )
-    missing = [key for key in required if not ctx.env.get(key)]
-    if missing:
-        raise AppError(
-            f"Missing Azure middleware settings: {', '.join(missing)}"
-        )
-
-    subscription = ctx.env["AZURE_SUBSCRIPTION_ID"]
-    resource_group = ctx.env["AZURE_RESOURCE_GROUP"]
-    app_name = ctx.env["AZURE_CONTAINER_APP_NAME"]
-    url = (
-        "https://management.azure.com/subscriptions/"
-        f"{subscription}/resourceGroups/{resource_group}/providers/Microsoft.App/"
-        f"containerApps/{app_name}/{action}?api-version=2026-01-01"
-    )
-
-    for attempt in range(12):
-        request = Request(
-            url,
-            data=b"",
-            headers={
-                "Authorization": f"Bearer {_azure_management_token()}",
-                "Content-Length": "0",
-            },
-            method="POST",
-        )
-        try:
-            with urlopen(request, timeout=60):
-                return
-        except HTTPError as exc:
-            if exc.code != 403 or attempt == 11:
-                detail = exc.read().decode("utf-8", errors="replace")
-                raise AppError(
-                    f"Azure Container App {action} failed ({exc.code}): {detail}"
-                ) from exc
-            time.sleep(5)
-        except Exception as exc:
-            raise AppError(f"Azure Container App {action} failed: {exc}") from exc
-
-
-def _wait_for_middleware(ctx: RunContext, *, available: bool, timeout: int = 120):
-    base_url = ctx.env.get("MIDDLEWARE_URL", "").rstrip("/")
-    if not base_url:
-        raise AppError("MIDDLEWARE_URL is required to control Azure middleware")
-
-    health_url = f"{base_url}/health"
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            with urlopen(health_url, timeout=3) as response:
-                is_available = response.status == 200
-        except (HTTPError, URLError, TimeoutError, OSError):
-            is_available = False
-
-        if is_available == available:
-            return
-        time.sleep(2)
-
-    state = "healthy" if available else "unavailable"
-    raise AppError(f"Azure middleware did not become {state} within {timeout}s")
-
-
 def set_middleware_available(ctx: RunContext, *, available: bool) -> None:
     profiles = {
         profile.strip()
@@ -158,16 +69,8 @@ def set_middleware_available(ctx: RunContext, *, available: bool) -> None:
         if profile.strip()
     }
 
-    if "prod" in profiles:
-        if not available:
-            _wait_for_middleware(ctx, available=True)
-        _azure_container_app_action(ctx, "start" if available else "stop")
-        ctx.middleware_stopped = not available
-        _wait_for_middleware(ctx, available=available)
-        return
-
-    if "local" not in profiles:
-        raise AppError("COMPOSE_PROFILES must include 'local' or 'prod'")
+    if profiles not in ({"local"}, {"prod"}):
+        raise AppError("COMPOSE_PROFILES must be exactly 'local' or 'prod'")
 
     if available:
         docker_compose(ctx, "up", "-d", "--wait", "middleware")
@@ -332,9 +235,9 @@ def start_services(ctx: RunContext) -> None:
     }
     if profiles not in ({"local"}, {"prod"}):
         raise AppError("Set COMPOSE_PROFILES to exactly 'local' or 'prod'")
-    services = ["db", "wordpress"]
+    services = ["db", "wordpress", "redis", "middleware"]
     if "local" in profiles:
-        services.extend(["mock-hubspot", "redis", "middleware"])
+        services.append("mock-hubspot")
     docker_compose(
         ctx,
         "up",

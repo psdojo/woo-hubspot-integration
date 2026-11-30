@@ -3,16 +3,28 @@
 from __future__ import annotations
 
 import json
+import platform
 import sys
 import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from utils import (ARTIFACTS, AppError, create_context, create_order,
-                   dispatch_webhooks, docker_compose, get_order_status,
-                   get_webhook_failure_count, poll_hubspot, reconcile_orders,
-                   set_middleware_available, start_services, upsert_webhook,
-                   wp)
+from utils import (
+    ARTIFACTS,
+    AppError,
+    create_context,
+    create_order,
+    dispatch_webhooks,
+    docker_compose,
+    get_order_status,
+    get_webhook_failure_count,
+    poll_hubspot,
+    reconcile_orders,
+    set_middleware_available,
+    start_services,
+    upsert_webhook,
+    wp,
+)
 
 
 def main() -> int:
@@ -114,6 +126,11 @@ def main() -> int:
             except FileExistsError:
                 continue
         print(f"\nArtifact saved: {report_file}")
+        print("\n=== System Info ===")
+        print(f"OS: {platform.system()} {platform.release()} ({platform.machine()})")
+        print(f"Python: {platform.python_version()}")
+        print("\n=== Artifact Content ===")
+        print(json.dumps(reconciliation, indent=2))
 
     except Exception as exc:
         if not isinstance(exc, AppError):

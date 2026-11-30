@@ -7,7 +7,7 @@ x-wp-db-env: &wp-db-env
 services:
   mock-hubspot:
     image: wiremock/wiremock:3.13.1
-    profiles: ["local"]
+    profiles: ["mock"]
     restart: "no"
     read_only: true
     tmpfs:
@@ -19,7 +19,6 @@ services:
 
   db:
     image: mysql:8.4.3
-    profiles: ["local", "prod"]
     restart: "no"
     command: --mysql-native-password=ON
     environment:
@@ -40,7 +39,6 @@ services:
 
   wordpress:
     image: wordpress-woo
-    profiles: ["local", "prod"]
     build:
       context: ./wordpress
       dockerfile: Dockerfile
@@ -93,7 +91,6 @@ services:
 
   redis:
     image: redis:7.4.2-alpine
-    profiles: ["local"]
     restart: "no"
     tmpfs:
       - /data
@@ -109,7 +106,6 @@ services:
       context: .
       dockerfile: middleware/Dockerfile
     pull_policy: never
-    profiles: ["local"]
     restart: "no"
     init: true
     environment:

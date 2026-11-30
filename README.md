@@ -1,8 +1,8 @@
 # WooCommerce to HubSpot case study
 
 This runner creates a disposable WooCommerce, MySQL, Redis, and middleware
-stack with Docker Compose. It simulates webhook failures and recovery, checks
-the resulting deals in HubSpot, writes a JSON report to
+stack on one Azure VM with Docker Compose. It simulates webhook failures and
+recovery, checks the resulting deals in HubSpot, writes a JSON report to
 `artifacts/`, and removes the Compose stack when it exits.
 
 ## Requirements
@@ -11,12 +11,10 @@ the resulting deals in HubSpot, writes a JSON report to
 - Python 3
 - A HubSpot development portal and private-app access token
 
-To provision and run everything on Azure, commit and push this project to a
-public GitHub repository. Configure `.env`, then run `bash main.sh` from
-the checked-out branch on a machine with Azure CLI logged in. It creates the
-Container Apps resources and VM, clones that GitHub branch onto the VM, uploads
-`.env` over SSH, runs `python3 main.py`, and copies the JSON report back to
-`artifacts/`. It creates an SSH key at `~/.ssh/woo-case-study` if
+To provision and run everything on Azure, configure `.env` and run `./main.sh`
+from this checkout on a machine with Azure CLI logged in. It creates one VM,
+copies the project and `.env` over SSH, runs `python3 main.py`, and copies the
+JSON report back to `artifacts/`. It creates an SSH key at `~/.ssh/woo-case-study` if
 needed. At exit, it synchronously deletes its dedicated resource group and its
 resources, including on failure. The local report remains. It does not remove
 older resource groups or subscription-level provider registrations. The case
@@ -36,15 +34,14 @@ study creates real HubSpot deals; use a development portal.
    `crm.objects.deals.write` scopes.
 5. Keep `.env` private; it is git-ignored.
 
-Use `COMPOSE_PROFILES=local` to run WordPress, MySQL, Redis, and middleware in
-Compose. The `prod` profile runs only WordPress and MySQL on the VM; Azure
-hosts Redis and middleware. `.env.mock` selects WireMock with the `local`
-profile. The webhook delivery URL should point to `http://middleware:3000` for
-local Compose or to the Azure middleware URL for `prod`.
+Use `COMPOSE_PROFILES=prod` to run WordPress, MySQL, Redis, and middleware in
+Compose on the VM. `.env.mock` selects WireMock for a mocked integration run.
+The webhook delivery URL is internal to Compose:
+`http://middleware:3000/webhooks/woocommerce`.
 
 ## Run
 
-For a self-hosted real HubSpot run, set `COMPOSE_PROFILES=local` in `.env` and
+For a self-hosted real HubSpot run, set `COMPOSE_PROFILES=prod` in `.env` and
 run from the repository root:
 
 ```sh
