@@ -80,8 +80,7 @@ services:
       wp core install --url=http://localhost:8080
       --title=repro --admin_user=admin --admin_password=admin
       --admin_email=a@a.com --skip-email;
-      wp plugin is-installed woocommerce ||
-      wp plugin install woocommerce --version=11.2.1 --activate;
+      wp plugin is-active woocommerce ||
       wp plugin activate woocommerce;
       wp wc hpos sync;
       wp wc hpos enable;

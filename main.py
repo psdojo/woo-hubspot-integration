@@ -2,30 +2,14 @@
 
 from __future__ import annotations
 
-import json
-import platform
 import sys
 import time
-from datetime import datetime, timezone
-from uuid import uuid4
 
-from utils import (
-    ARTIFACTS,
-    AppError,
-    create_context,
-    create_order,
-    dispatch_webhooks,
-    docker_compose,
-    get_azure_vm_metadata,
-    get_order_status,
-    get_webhook_failure_count,
-    poll_hubspot,
-    reconcile_orders,
-    set_middleware_available,
-    start_services,
-    upsert_webhook,
-    wp,
-)
+from utils import (AppError, create_context, create_order, dispatch_webhooks,
+                   docker_compose, get_order_status,
+                   get_webhook_failure_count, poll_hubspot, reconcile_orders,
+                   save_artifact, set_middleware_available, start_services,
+                   upsert_webhook, wp)
 
 
 def main() -> int:
@@ -115,32 +99,7 @@ def main() -> int:
         # Compare every WooCommerce order with its HubSpot deal and save the report.
         reconciliation = reconcile_orders(ctx, orders)
 
-        vm_info = get_azure_vm_metadata()
-        if vm_info:
-            print(
-                f"Verified Azure VM: vmId={vm_info.get('vmId')}, size={vm_info.get('vmSize')}"
-            )
-
-        payload = {
-            "metadata": vm_info,
-            "reconciliation": reconciliation,
-        }
-
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-        # Use exclusive creation and retry on a name collision to avoid overwriting reports.
-        while True:
-            report_file = ARTIFACTS / f"{timestamp}-{uuid4().hex}.json"
-            try:
-                with report_file.open("x", encoding="utf-8") as artifact:
-                    json.dump(payload, artifact, indent=2)
-                break
-            except FileExistsError:
-                continue
-
-        print(f"\nArtifact saved: {report_file}")
-        print("\n=== Artifact Content ===")
-        print(json.dumps(payload, indent=2))
+        save_artifact(ctx, reconciliation)
 
 
     except Exception as exc:

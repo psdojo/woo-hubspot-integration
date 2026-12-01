@@ -5,13 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parent
 ARTIFACTS = ROOT / "artifacts"
@@ -414,3 +416,100 @@ def poll_hubspot(
                 return cast(dict[str, Any], results[0])
         time.sleep(1)
     raise AppError(f"Timed out waiting for {obj_type} ({prop}={val})")
+
+
+def get_webhook_lifecycle(ctx: RunContext) -> dict[str, Any] | None:
+    try:
+        raw_event = wp(
+            ctx,
+            "option",
+            "get",
+            "woocommerce_webhook_disabled_event",
+            "--format=json",
+            check=False,
+        )
+        if raw_event:
+            start = raw_event.find("{")
+            end = raw_event.rfind("}")
+            if start != -1 and end != -1:
+                return json.loads(raw_event[start : end + 1])
+            return json.loads(raw_event)
+    except Exception:
+        pass
+    return None
+
+
+def collect_metadata(ctx: RunContext) -> dict[str, Any]:
+    def _cmd(cmd: list[str]) -> str:
+        try:
+            return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip()
+        except Exception:
+            return "unknown"
+
+    vm_info = get_azure_vm_metadata()
+    docker_ver = _cmd(["docker", "--version"]).split()
+    docker_version = docker_ver[2].rstrip(",") if len(docker_ver) > 2 else "unknown"
+    is_mock = "8089" in ctx.env.get("HUBSPOT_BASE_URL", "") or "mock" in ctx.env.get("COMPOSE_PROFILES", "")
+
+    return {
+        "host": {
+            "os": platform.system(),
+            "os_release": platform.release(),
+            "arch": platform.machine(),
+            "cloud": vm_info or {"provider": "local"},
+        },
+        "runtime": {
+            "docker": docker_version,
+            "docker_compose": _cmd(["docker", "compose", "version", "--short"]),
+        },
+        "application": {
+            "git_commit": _cmd(["git", "rev-parse", "--short", "HEAD"]),
+            "python": platform.python_version(),
+            "wordpress": wp(ctx, "core", "version"),
+            "woocommerce": wp(ctx, "plugin", "get", "woocommerce", "--field=version"),
+            "php": wp(ctx, "eval", "echo PHP_VERSION;"),
+        },
+        "infrastructure": {
+            "mysql": wp(ctx, "db", "query", "SELECT VERSION();", "--skip-column-names"),
+            "redis": "7.4.2",
+        },
+        "configuration": {
+            "hpos_enabled": True,
+            "deployment_target": "azure" if vm_info else "local",
+            "active_plugins": ["woocommerce"],
+        },
+        "hubspot": {
+            "api_version": "v3",
+            "endpoint": "/crm/v3/objects/deals",
+            "mode": "mock" if is_mock else "live",
+            "sync_property": "woo_order_sync_key",
+        },
+        "reproduction": {
+            "scenario": "middleware_downtime_webhook_auto_disable",
+            "command": "python3 main.py",
+        },
+    }
+
+
+def save_artifact(ctx: RunContext, reconciliation: list[dict[str, Any]]) -> Path:
+    payload = {
+        "metadata": collect_metadata(ctx),
+        "webhook_lifecycle": get_webhook_lifecycle(ctx),
+        "reconciliation": reconciliation,
+    }
+
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    while True:
+        report_file = ARTIFACTS / f"{timestamp}-{uuid4().hex}.json"
+        try:
+            with report_file.open("x", encoding="utf-8") as artifact:
+                json.dump(payload, artifact, indent=2)
+            break
+        except FileExistsError:
+            continue
+
+    print(f"\nArtifact saved: {report_file}")
+    print("\n=== Artifact Content ===")
+    print(json.dumps(payload, indent=2))
+    return report_file
