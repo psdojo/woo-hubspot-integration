@@ -15,4 +15,6 @@ RUN apt-get update \
     && apt-get purge -y --auto-remove unzip \
     && rm -rf /var/lib/apt/lists/*
 
-COPY mu-plugins/repro-test.php /usr/src/wordpress/wp-content/mu-plugins/repro-test.php
+# mu-plugins comes from the ./wordpress/mu-plugins bind mount (compose.yml).
+# Do NOT copy it into /usr/src/wordpress: that creates wp-content/mu-plugins in the
+# image, and the entrypoint's `tar --owner www-data` then chowns the host mountpoint.

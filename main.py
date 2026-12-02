@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import sys
-import time
 
-from utils import (AppError, create_context, create_order, dispatch_webhooks,
-                   docker_compose, get_order_status,
-                   get_webhook_failure_count, poll_hubspot, reconcile_orders,
-                   save_artifact, set_middleware_available, start_services,
-                   upsert_webhook, wp)
+from utils import (
+    AppError,
+    create_context,
+    create_order,
+    dispatch_webhooks,
+    docker_compose,
+    get_container_state,
+    get_order_status,
+    get_webhook_delivery_response,
+    get_webhook_failure_count,
+    poll_hubspot,
+    reconcile_orders,
+    save_artifact,
+    start_services,
+    upsert_webhook,
+    wp,
+)
 
 
 def main() -> int:
@@ -42,18 +53,26 @@ def main() -> int:
                     "--field=status",
                 ).strip(),
                 "webhook_failure_count": get_webhook_failure_count(ctx, webhook_id),
+                "webhook_response": get_webhook_delivery_response(
+                    ctx, webhook_id, order["order_id"]
+                ),
             }
         )
         orders.append(order)
 
-        # Stop middleware so subsequent webhook deliveries fail and accumulate failures.
-        set_middleware_available(ctx, available=False)
+        # Stop Redis so subsequent webhook deliveries fail and accumulate failures.
+        docker_compose(ctx, "stop", "redis")
+        # Read Docker's own stop time now: FinishedAt is reset on restart.
+        redis_container = get_container_state(ctx, "redis")
 
         for attempt in range(1, 9):
             order = create_order(ctx)
             order["order_status"] = get_order_status(ctx, order["order_id"])
             dispatch_webhooks(ctx, check=False)
             order["webhook_failure_count"] = get_webhook_failure_count(ctx, webhook_id)
+            order["webhook_response"] = get_webhook_delivery_response(
+                ctx, webhook_id, order["order_id"]
+            )
 
             order["webhook_status"] = wp(
                 ctx, "--user=1", "wc", "webhook", "get", webhook_id, "--field=status"
@@ -78,11 +97,17 @@ def main() -> int:
                 gap_order["webhook_failure_count"] = get_webhook_failure_count(
                     ctx, webhook_id
                 )
+                gap_order["webhook_response"] = get_webhook_delivery_response(
+                    ctx, webhook_id, gap_order["order_id"]
+                )
                 orders.append(gap_order)
                 break
 
-        # Restore middleware, reactivate the webhook, and record the recovery order.
-        set_middleware_available(ctx, available=True)
+        # Restore Redis, reactivate the webhook, and record the recovery order.
+        docker_compose(ctx, "up", "-d", "--wait", "redis")
+        restarted = get_container_state(ctx, "redis")
+        redis_container["started_at"] = restarted.get("started_at")
+        redis_container["status"] = restarted.get("status")
 
         wp(ctx, "--user=1", "wc", "webhook", "update", webhook_id, "--status=active")
 
@@ -94,24 +119,21 @@ def main() -> int:
         ).strip()
         order["order_status"] = get_order_status(ctx, order["order_id"])
         order["webhook_failure_count"] = get_webhook_failure_count(ctx, webhook_id)
+        order["webhook_response"] = get_webhook_delivery_response(
+            ctx, webhook_id, order["order_id"]
+        )
         orders.append(order)
 
         # Compare every WooCommerce order with its HubSpot deal and save the report.
         reconciliation = reconcile_orders(ctx, orders)
 
-        save_artifact(ctx, reconciliation)
-
+        save_artifact(ctx, reconciliation, redis_container)
 
     except Exception as exc:
         if not isinstance(exc, AppError):
             raise AppError(f"Scenario failed: {exc}") from exc
         raise
     finally:
-        if ctx.middleware_stopped:
-            try:
-                set_middleware_available(ctx, available=True)
-            except Exception as exc:
-                print(f"WARNING: Could not restore middleware: {exc}", file=sys.stderr)
         # Always tear down this run's Docker resources.
         print(f"Cleaning up environment: {ctx.namespace}")
         docker_compose(ctx, "down", "--volumes", "--remove-orphans", check=False)

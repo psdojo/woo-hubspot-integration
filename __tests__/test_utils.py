@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from argparse import Namespace
+import json
 import os
 from pathlib import Path
 
@@ -75,7 +76,7 @@ def test_create_context_reports_missing_required_values(
 def test_start_services_starts_only_the_prod_stack(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = utils.RunContext(
         env_file=utils.ROOT / ".env",
-        env={"COMPOSE_PROFILES": "prod"},
+        env={"COMPOSE_PROFILES": "prod", "HUBSPOT_SOURCE_NAMESPACE": "woocommerce"},
         namespace="test-run",
         secret="test-secret",
     )
@@ -91,7 +92,7 @@ def test_start_services_starts_only_the_prod_stack(monkeypatch: pytest.MonkeyPat
 def test_start_services_starts_mock_services_for_local(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = utils.RunContext(
         env_file=utils.ROOT / ".env.mock",
-        env={"COMPOSE_PROFILES": "local"},
+        env={"COMPOSE_PROFILES": "local", "HUBSPOT_SOURCE_NAMESPACE": "woocommerce"},
         namespace="test-run",
         secret="test-secret",
     )
@@ -154,3 +155,51 @@ def test_get_azure_vm_metadata_returns_safe_fields(monkeypatch: pytest.MonkeyPat
         "osType": "Linux",
         "image": "0001-com-ubuntu-server-jammy:22_04-lts-gen2:latest",
     }
+
+
+def make_context() -> utils.RunContext:
+    return utils.RunContext(
+        env_file=utils.ROOT / ".env",
+        env={"COMPOSE_PROFILES": "local"},
+        namespace="test-run",
+        secret="test-secret",
+    )
+
+
+def test_get_webhook_deliveries_parses_option(monkeypatch: pytest.MonkeyPatch) -> None:
+    deliveries = [{"webhook_id": 1, "order_id": 11, "code": 503}]
+    monkeypatch.setattr(utils, "wp", lambda *_args, **_kwargs: json.dumps(deliveries))
+
+    assert utils.get_webhook_deliveries(make_context()) == deliveries
+
+
+def test_get_webhook_deliveries_handles_missing_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(utils, "wp", lambda *_args, **_kwargs: "")
+
+    assert utils.get_webhook_deliveries(make_context()) == []
+
+
+def test_get_webhook_delivery_response_returns_latest_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deliveries = [
+        {"webhook_id": 1, "order_id": 11, "code": 503, "body": "first"},
+        {"webhook_id": 1, "order_id": 12, "code": 503, "body": "other order"},
+        {"webhook_id": 1, "order_id": 11, "code": 503, "body": "second"},
+    ]
+    monkeypatch.setattr(utils, "get_webhook_deliveries", lambda _ctx: deliveries)
+
+    response = utils.get_webhook_delivery_response(make_context(), "1", "11")
+
+    assert response is not None
+    assert response["body"] == "second"
+
+
+def test_get_webhook_delivery_response_returns_none_without_delivery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(utils, "get_webhook_deliveries", lambda _ctx: [])
+
+    assert utils.get_webhook_delivery_response(make_context(), "1", "11") is None

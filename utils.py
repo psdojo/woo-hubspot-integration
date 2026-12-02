@@ -29,7 +29,6 @@ class RunContext:
     env: dict[str, str]
     namespace: str
     secret: str
-    middleware_stopped: bool = False
 
 def create_context() -> RunContext:
     args = parse_args()
@@ -82,26 +81,7 @@ def get_azure_vm_metadata() -> dict[str, Any] | None:
 
 
 
-def get_webhook_url(ctx: RunContext) -> str:
-    return ctx.env["WEBHOOK_URL"]
 
-
-def set_middleware_available(ctx: RunContext, *, available: bool) -> None:
-    profiles = {
-        profile.strip()
-        for profile in ctx.env.get("COMPOSE_PROFILES", "").split(",")
-        if profile.strip()
-    }
-
-    if profiles not in ({"local"}, {"prod"}):
-        raise AppError("COMPOSE_PROFILES must be exactly 'local' or 'prod'")
-
-    if available:
-        docker_compose(ctx, "up", "-d", "--wait", "middleware")
-        ctx.middleware_stopped = False
-    else:
-        docker_compose(ctx, "stop", "middleware")
-        ctx.middleware_stopped = True
 
 def get_webhook_failure_count(ctx: RunContext, webhook_id: str) -> int:
     result = wp(
@@ -113,6 +93,40 @@ def get_webhook_failure_count(ctx: RunContext, webhook_id: str) -> int:
         f"SELECT failure_count FROM wp_wc_webhooks WHERE webhook_id={int(webhook_id)};",
     ).strip()
     return int(result or "0")
+
+
+def get_webhook_deliveries(ctx: RunContext) -> list[dict[str, Any]]:
+    """Return the webhook delivery responses recorded by the mu-plugin."""
+    raw = wp(
+        ctx,
+        "option",
+        "get",
+        "woocommerce_webhook_delivery_events",
+        "--format=json",
+        check=False,
+    ).strip()
+    if not raw:
+        return []
+
+    try:
+        deliveries = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
+    return deliveries if isinstance(deliveries, list) else []
+
+
+def get_webhook_delivery_response(
+    ctx: RunContext, webhook_id: str, order_id: str
+) -> dict[str, Any] | None:
+    """Return the last delivery response WooCommerce received for an order."""
+    for delivery in reversed(get_webhook_deliveries(ctx)):
+        if (
+            str(delivery.get("webhook_id")) == str(webhook_id)
+            and str(delivery.get("order_id")) == str(order_id)
+        ):
+            return delivery
+    return None
 
 
 def get_order_status(ctx: RunContext, order_id: str) -> str:
@@ -285,6 +299,7 @@ def start_services(ctx: RunContext) -> None:
     )
 
 
+
 def upsert_webhook(ctx: RunContext, name: str, topic: str) -> str:
     raw = wp(ctx, "--user=1", "wc", "webhook", "list", "--format=json")
     for hook in json.loads(raw or "[]"):
@@ -379,12 +394,20 @@ def reconcile_orders(ctx: RunContext, orders: list[dict[str, Any]]) -> list[dict
             },
         ).get("results", [])
         deal_id = deals[0].get("id") if deals else None
-        results.append(
-            {
-                **order,
-                "hubspot_deal_id": deal_id,
-            }
-        )
+        # Status fields live inside webhook_response; the ids live in sync_key.
+        record = {
+            key: value
+            for key, value in order.items()
+            if key
+            not in (
+                "order_id",
+                "order_status",
+                "webhook_status",
+                "webhook_failure_count",
+            )
+        }
+        record["hubspot_deal_id"] = deal_id
+        results.append(record)
     return results
 
 
@@ -439,6 +462,67 @@ def get_webhook_lifecycle(ctx: RunContext) -> dict[str, Any] | None:
     return None
 
 
+def get_webhook_status_transitions(ctx: RunContext) -> list[dict[str, Any]]:
+    """Return the webhook status transitions recorded by the mu-plugin."""
+    raw = wp(
+        ctx,
+        "option",
+        "get",
+        "woocommerce_webhook_status_transitions",
+        "--format=json",
+        check=False,
+    ).strip()
+    if not raw:
+        return []
+
+    try:
+        events = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
+    return events if isinstance(events, list) else []
+
+
+def get_container_state(ctx: RunContext, service: str) -> dict[str, Any]:
+    """Return Docker's own timestamps for a compose service container."""
+    cmd = [
+        "docker",
+        "ps",
+        "-aq",
+        "--filter",
+        f"label=com.docker.compose.project={ctx.namespace}",
+        "--filter",
+        f"label=com.docker.compose.service={service}",
+    ]
+    ids = subprocess.run(
+        cmd, capture_output=True, text=True, env=ctx.env
+    ).stdout.split()
+    if not ids:
+        return {}
+
+    raw = subprocess.run(
+        ["docker", "inspect", *ids], capture_output=True, text=True, env=ctx.env
+    ).stdout
+    try:
+        containers = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+
+    current = max(containers, key=lambda item: item["State"]["StartedAt"])
+    finished = [
+        item["State"]["FinishedAt"]
+        for item in containers
+        if not item["State"]["FinishedAt"].startswith("0001-")
+    ]
+
+    return {
+        "container": current.get("Name", "").lstrip("/"),
+        "status": current["State"]["Status"],
+        "started_at": current["State"]["StartedAt"],
+        "stopped_at": max(finished) if finished else None,
+    }
+
+
 def collect_metadata(ctx: RunContext) -> dict[str, Any]:
     def _cmd(cmd: list[str]) -> str:
         try:
@@ -491,10 +575,18 @@ def collect_metadata(ctx: RunContext) -> dict[str, Any]:
     }
 
 
-def save_artifact(ctx: RunContext, reconciliation: list[dict[str, Any]]) -> Path:
+def save_artifact(
+    ctx: RunContext,
+    reconciliation: list[dict[str, Any]],
+    redis_container: dict[str, Any] | None = None,
+) -> Path:
     payload = {
         "metadata": collect_metadata(ctx),
+        # Docker's timestamps for the Redis container the runner stopped/started.
+        "redis_container": redis_container or {},
         "webhook_lifecycle": get_webhook_lifecycle(ctx),
+        # WooCommerce's own disable/reactivate transitions, with its timestamps.
+        "webhook_status_transitions": get_webhook_status_transitions(ctx),
         "reconciliation": reconciliation,
     }
 
