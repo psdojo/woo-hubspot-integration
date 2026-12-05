@@ -13,7 +13,9 @@
           "id": "mock-deal-1",
           "properties": {
             "woo_order_sync_key": "mock",
-            "dealstage": "appointmentscheduled"
+            "dealstage": "appointmentscheduled",
+            "createdate": "1764568800000",
+            "hs_lastmodifieddate": "1764568800000"
           }
         }
       ]

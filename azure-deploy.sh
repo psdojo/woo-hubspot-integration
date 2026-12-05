@@ -13,20 +13,22 @@ SSH_KEY="${SSH_KEY:-$HOME/.ssh/woo-case-study}"
 REMOTE_DIR="/home/$ADMIN_USER/woo-hubspot-middleware"
 
 RESOURCE_GROUP_CREATED=0
-
+KEEP_AZURE_RESOURCES="${KEEP_AZURE_RESOURCES:-0}"
 cleanup() {
 	local run_status=$?
 	trap - EXIT
-
-	if [[ "$RESOURCE_GROUP_CREATED" == 1 ]]; then
+	if [[ "$RESOURCE_GROUP_CREATED" == 1 && "$KEEP_AZURE_RESOURCES" != 1 ]]; then
 		echo "Deleting Azure resource group $RESOURCE_GROUP and its resources..."
 
 		if az group delete --name "$RESOURCE_GROUP" --yes; then
 			echo "Azure resource group deleted."
 		else
 			echo "WARNING: Azure resource group deletion failed; delete $RESOURCE_GROUP manually." >&2
+			echo "Preserving Azure resource group: $RESOURCE_GROUP"
+
 			[[ "$run_status" != 0 ]] || run_status=1
 		fi
+
 	fi
 
 	exit "$run_status"
@@ -99,12 +101,10 @@ printf -v Q_REMOTE_DIR '%q' "$REMOTE_DIR"
 "${SSH[@]}" "chmod 600 '$REMOTE_DIR/.env' && cat >> '$REMOTE_DIR/.env' <<'EOF'
 COMPOSE_PROFILES=local
 WEBHOOK_URL=http://middleware:3000/webhooks/woocommerce
-MIDDLEWARE_URL=http://localhost:3000
 HUBSPOT_CONTAINER_BASE_URL=$HUBSPOT_BASE_URL
 EOF"
 
 set +e
-
 "${SSH[@]}" "cd '$REMOTE_DIR' && set -o pipefail && python3 main.py 2>&1 | tee run.log"
 
 RUN_STATUS=$?

@@ -12,6 +12,7 @@ import requests  # type: ignore[import-untyped]
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from redis import Redis
+from redis.exceptions import RedisError
 from rq import Queue, Retry, Worker
 
 # Configuration
@@ -125,10 +126,7 @@ def upsert_deal(order: dict[str, Any]) -> str:
 
 
 # Background job
-def process_order(topic: str, order: dict[str, Any]) -> None:
-    if topic not in ("order.created", "order.updated"):
-        return
-
+def process_order(order: dict[str, Any]) -> None:
     upsert_deal(order)
 
     print(f"Synced WooCommerce order {order['id']} as a deal")
@@ -137,8 +135,24 @@ def process_order(topic: str, order: dict[str, Any]) -> None:
 # Webhook endpoint
 @app.get("/health")
 def health() -> dict[str, str]:
-    get_redis().ping()
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready() -> dict[str, str]:
+    redis = get_redis()
+
+    try:
+        redis.ping()
+    except RedisError:
+        raise HTTPException(
+            status_code=503,
+            detail="Redis unavailable",
+        )
+    finally:
+        redis.close()
+
+    return {"status": "ready"}
 
 
 @app.post("/webhooks/woocommerce", status_code=202)
@@ -155,13 +169,12 @@ async def receive_webhook(request: Request) -> dict[str, str]:
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid JSON")
 
-    if topic not in ("order.created", "order.updated"):
+    if topic != "order.created":
         return {"status": "ignored"}
 
     try:
         get_queue().enqueue(
             process_order,
-            topic,
             order,
             retry=Retry(max=5, interval=[5, 10, 20, 40, 80]),
             job_timeout=120,

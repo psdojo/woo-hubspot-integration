@@ -32,10 +32,11 @@ services:
       test:
         - CMD-SHELL
         - 'mysqladmin ping -h 127.0.0.1 -uroot --password="$${MYSQL_ROOT_PASSWORD}" --silent'
-      interval: 2s
+      interval: 10s
       timeout: 5s
-      retries: 30
+      retries: 10
       start_period: 10s
+      start_interval: 1s
 
   wordpress:
     image: wordpress-woo
@@ -48,14 +49,19 @@ services:
       - "${WORDPRESS_HOST_PORT:-8080}:80"
     volumes:
       - ./wordpress/mu-plugins:/var/www/html/wp-content/mu-plugins
-    environment: *wp-db-env
+    environment: 
+      <<: *wp-db-env
+      WP_MEMORY_LIMIT: "256M"
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "test -f /var/www/html/wp-config.php"]
-      interval: 3s
-      retries: 30
+      start_interval: 1s
+      start_period: 30s
+      interval: 10s
+      retries: 10
+      timeout: 5s
 
   wpcli:
     build:
@@ -66,7 +72,9 @@ services:
     profiles: ["setup"]
     user: "33:33"
     restart: "no"
-    environment: *wp-db-env
+    environment:
+      <<: *wp-db-env
+      WP_MEMORY_LIMIT: "256M"
     volumes_from:
       - wordpress
     depends_on:
@@ -95,9 +103,11 @@ services:
       - /data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
+      start_interval: 1s
+      start_period: 5s
+      interval: 5s
       timeout: 3s
-      retries: 20
+      retries: 10
 
   middleware:
     image: woo-hubspot-middleware
@@ -120,16 +130,7 @@ services:
       HUBSPOT_STAGE_PROCESSING: ${HUBSPOT_STAGE_PROCESSING:-}
       HUBSPOT_STAGE_COMPLETED: ${HUBSPOT_STAGE_COMPLETED:-}
     ports:
-      - "3000"
+      - "3000:3000"
     depends_on:
       redis:
         condition: service_healthy
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=3)"
-      interval: 5s
-      timeout: 3s
-      retries: 10

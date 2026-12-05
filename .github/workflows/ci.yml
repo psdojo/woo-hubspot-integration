@@ -41,12 +41,15 @@ jobs:
           import json
           from pathlib import Path
 
-          reports = sorted(Path("artifacts").glob("*.json"))
+          reports = sorted(Path("artifacts").glob("*/report.json"))
           assert reports, "The case study did not produce a report"
-          orders = json.loads(reports[-1].read_text())
+          report = json.loads(reports[-1].read_text())
+          orders = report["reconciliation"]
           assert len(orders) >= 3, f"Expected scenario orders, got {len(orders)}"
-          assert any(order.get("webhook_failure_count", 0) > 0 for order in orders)
+          events = report["wordpress"]["options"]["webhook_delivery_events"]
+          assert any(event.get("failure_count", 0) > 0 for event in events)
           assert any(order.get("hubspot_deal_id") for order in orders)
+          assert any(not order.get("hubspot_deal_id") for order in orders)
           PY
       - name: Upload case-study report
         if: always()

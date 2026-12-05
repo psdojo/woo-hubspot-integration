@@ -1,19 +1,25 @@
 
 <?php
 
-add_filter( 'http_request_host_is_external', '__return_true' );
+add_filter( 'http_request_host_is_external', function ( $external, $host ) {
+    if ( $host === 'middleware' || $host === 'middleware:3000' ) {
+        return true;
+    }
+    return $external;
+}, 10, 2 );
 
 add_filter( 'http_allowed_safe_ports', function ( $ports ) {
     $ports[] = 3000;
     return $ports;
 } );
 
-add_filter( 'http_request_args', function ( $args ) {
-    $args['reject_unsafe_urls'] = false;
+add_filter( 'http_request_args', function ( $args, $url ) {
+    if ( str_contains( $url, 'middleware' ) ) {
+        $args['reject_unsafe_urls'] = false;
+    }
     return $args;
-} );
+}, 10, 2 );
 
-add_filter( 'pre_wp_mail', '__return_true' );
 
 add_action(
         'woocommerce_webhook_disabled_due_delivery_failures',
@@ -34,9 +40,6 @@ add_action(
         }
     );
 
-// Record every webhook status transition with WooCommerce's own timestamp, so
-// the report shows when Woo disabled it and when it was manually reactivated
-// without relying on the runner's clock.
 function record_webhook_status_transition( $webhook_id ) {
     $webhook = wc_get_webhook( (int) $webhook_id );
 
@@ -69,8 +72,6 @@ function record_webhook_status_transition( $webhook_id ) {
 add_action( 'woocommerce_new_webhook', 'record_webhook_status_transition' );
 add_action( 'woocommerce_webhook_updated', 'record_webhook_status_transition' );
 
-// Record the HTTP response each webhook delivery receives so the runner can
-// report exactly what WooCommerce got back, including the response body.
 add_action(
     'woocommerce_webhook_delivery',
     function ( $http_args, $response, $duration, $arg, $webhook_id ) {

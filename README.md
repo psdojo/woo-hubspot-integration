@@ -11,20 +11,21 @@ recovery, checks the resulting deals in HubSpot, writes a JSON report to
 - Python 3
 - A HubSpot development portal and private-app access token
 
-To provision and run everything on Azure, configure `.env` and run `./main.sh`
-from this checkout on a machine with Azure CLI logged in. It creates one VM,
-copies the project and `.env` over SSH, runs `python3 main.py`, and copies the
-JSON report back to `artifacts/`. It creates an SSH key at `~/.ssh/woo-case-study` if
-needed. At exit, it synchronously deletes its dedicated resource group and its
-resources, including on failure. The local report remains. It does not remove
-older resource groups or subscription-level provider registrations. The case
-study creates real HubSpot deals; use a development portal.
+To provision and run everything on Azure, configure `.env` and run
+`./azure-deploy.sh` from this checkout on a machine with Azure CLI logged in. It
+creates one VM, copies the project and `.env` over SSH, runs `python3 main.py`,
+and copies the JSON report back to `artifacts/`. It creates an SSH key at
+`~/.ssh/woo-case-study` if needed. At exit, it synchronously deletes its
+dedicated resource group and its resources, including on failure. The local
+report remains. It does not remove older resource groups or subscription-level
+provider registrations. The case study creates real HubSpot deals; use a
+development portal.
 
 ## Configure
 
 1. Copy `.env.example` to `.env` for a self-hosted real HubSpot run, or use
    `.env.mock` for the WireMock integration run. `.env` should contain real
-   HubSpot credentials; `main.sh` selects the `prod` profile on the Azure VM.
+   HubSpot credentials; `azure-deploy.sh` runs the `local` profile on the Azure VM.
 2. Set `HUBSPOT_ACCESS_TOKEN` and `WOOCOMMERCE_WEBHOOK_SECRET` to non-empty,
    private values. Use a development HubSpot portal.
 3. Set `HUBSPOT_SOURCE_NAMESPACE` and, if desired, the HubSpot deal pipeline

@@ -6,9 +6,11 @@ import argparse
 import json
 import os
 import platform
+import re
 import subprocess
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -29,6 +31,7 @@ class RunContext:
     env: dict[str, str]
     namespace: str
     secret: str
+    steps: list[dict[str, Any]] = field(default_factory=list)
 
 def create_context() -> RunContext:
     args = parse_args()
@@ -55,85 +58,9 @@ def create_context() -> RunContext:
 
     secret = env["WOOCOMMERCE_WEBHOOK_SECRET"]
 
-    ctx = RunContext(env_file, env, namespace, secret)
-    return ctx
-
-def get_azure_vm_metadata() -> dict[str, Any] | None:
-    url = "http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01"
-    request = Request(url, headers={"Metadata": "true"})
-    try:
-        with urlopen(request, timeout=2) as response:
-            raw = json.loads(response.read().decode("utf-8"))
-    except Exception:
-        return None
-
-    img = raw.get("storageProfile", {}).get("imageReference", {})
-    return {
-        "vmId": raw.get("vmId"),
-        "provider": "Azure",
-        "vmScaleSetName": raw.get("vmScaleSetName") or None,
-        "vmSize": raw.get("vmSize"),
-        "location": raw.get("location"),
-        "zone": raw.get("zone") or None,
-        "osType": raw.get("osType"),
-        "image": f"{img.get('offer')}:{img.get('sku')}:{img.get('version')}".strip(":"),
-    }
+    return RunContext(env_file, env, namespace, secret)
 
 
-
-
-
-def get_webhook_failure_count(ctx: RunContext, webhook_id: str) -> int:
-    result = wp(
-        ctx,
-        "db",
-        "query",
-        "--skip-column-names",
-        "--silent",
-        f"SELECT failure_count FROM wp_wc_webhooks WHERE webhook_id={int(webhook_id)};",
-    ).strip()
-    return int(result or "0")
-
-
-def get_webhook_deliveries(ctx: RunContext) -> list[dict[str, Any]]:
-    """Return the webhook delivery responses recorded by the mu-plugin."""
-    raw = wp(
-        ctx,
-        "option",
-        "get",
-        "woocommerce_webhook_delivery_events",
-        "--format=json",
-        check=False,
-    ).strip()
-    if not raw:
-        return []
-
-    try:
-        deliveries = json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-    return deliveries if isinstance(deliveries, list) else []
-
-
-def get_webhook_delivery_response(
-    ctx: RunContext, webhook_id: str, order_id: str
-) -> dict[str, Any] | None:
-    """Return the last delivery response WooCommerce received for an order."""
-    for delivery in reversed(get_webhook_deliveries(ctx)):
-        if (
-            str(delivery.get("webhook_id")) == str(webhook_id)
-            and str(delivery.get("order_id")) == str(order_id)
-        ):
-            return delivery
-    return None
-
-
-def get_order_status(ctx: RunContext, order_id: str) -> str:
-    """Return the WooCommerce status for an order."""
-    return wp(
-        ctx, "--user=1", "wc", "shop_order", "get", order_id, "--field=status"
-    ).strip()
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -159,45 +86,72 @@ def load_env_file(path: Path) -> dict[str, str]:
     return env
 
 
+def service_timeline(
+    ctx: RunContext,
+    logs: str,
+    service: str = "redis",
+    markers: tuple[str, str] = ("Ready to accept connections", "Received SIGTERM"),
+) -> dict[str, Any]:
+    """Start/stop/restart times for a service, plus the commands that caused them."""
+    start_marker, stop_marker = markers
+    pattern = (
+        rf"^{re.escape(service)}-\d+\s+\|\s+(\S+)\s+"
+        rf".*?({re.escape(start_marker)}|{re.escape(stop_marker)})"
+    )
+    events = [
+        {"time": m.group(1), "action": "stop" if m.group(2) == stop_marker else "start"}
+        for line in logs.splitlines()
+        if (m := re.match(pattern, line))
+    ]
+    starts = [e["time"] for e in events if e["action"] == "start"]
+    stops = [e["time"] for e in events if e["action"] == "stop"]
+    return {
+        "started_at": starts[0] if starts else None,
+        "stopped_at": stops[0] if stops else None,
+        "restarted_at": next((s for s in starts if stops and s > stops[0]), None),
+        "events": events,
+        "caused_by": [
+            step
+            for step in ctx.steps
+            if service in step.get("argv", [])
+            and {"stop", "start", "restart", "up", "down", "kill"}
+            & set(step.get("argv", []))
+        ],
+    }
+
+
 def docker_compose(
-    target: Any,
+    ctx: RunContext,
     *args: Any,
     capture_output: bool = True,
-    input_data: str | bytes | None = None,
     check: bool = True,
     timeout: int = 600,
-    **kwargs: Any,
 ) -> str:
-    if hasattr(target, "env_file"):
-        env_file = target.env_file
-        env = target.env
-        project = target.namespace
-        cmd_args = list(args)
-    else:
-        env_file = target
-        env = kwargs.get("env", args[0] if len(args) > 0 else None)
-        project = kwargs.get("project", args[1] if len(args) > 1 else None)
-        cmd_args = list(args[2:])
-
     command = [
         "docker",
         "compose",
         "--env-file",
-        str(env_file),
+        str(ctx.env_file),
         "-p",
-        str(project),
-        *map(str, cmd_args),
+        ctx.namespace,
+        *map(str, args),
     ]
 
     result = subprocess.run(
         command,
         cwd=ROOT,
-        env=env,
-        input=input_data,
+        env=ctx.env,
         capture_output=capture_output,
         text=True,
         timeout=timeout,
     )
+
+    ctx.steps.append({
+        "time": datetime.now(timezone.utc).isoformat(),
+        "argv": command,
+        "rc": result.returncode,
+        "stderr": (result.stderr or "").strip() if capture_output else "",
+    })
 
     if check and result.returncode:
         output = []
@@ -207,46 +161,32 @@ def docker_compose(
             output.append(f"stderr:\n{result.stderr.strip()}")
         detail = "\n".join(output) or "(Compose returned no output)"
         raise AppError(
-            f"Compose failed ({result.returncode}): {' '.join(map(str, command))}\n{detail}"
+            f"Compose failed ({result.returncode}): "
+            f"{' '.join(map(str, command))}\n{detail}"
         )
 
     return (result.stdout or "").strip()
 
 
-def wp(target: Any, *args: Any, check: bool = True, **kwargs: Any) -> str:
-    if hasattr(target, "env_file"):
-        env_file = target.env_file
-        env = target.env
-        project = target.namespace
-        cmd_args = list(args)
-    else:
-        env_file = target
-        env = kwargs.get("env", args[0] if len(args) > 0 else None)
-        project = kwargs.get("project", args[1] if len(args) > 1 else None)
-        cmd_args = list(args[2:])
-
-    site_url = env["WORDPRESS_URL"]
+def wp(ctx: RunContext, *args: Any, check: bool = True) -> str:
+    site_url = ctx.env["WORDPRESS_URL"]
 
     return docker_compose(
-        env_file,
-        env,
-        project,
+        ctx,
         "run",
         "--rm",
         "-T",
         "-e",
-        f"WEBHOOK_URL={env['WEBHOOK_URL']}",
+        f"WEBHOOK_URL={ctx.env['WEBHOOK_URL']}",
         "-e",
         f"HTTP_HOST={site_url.split('://', 1)[-1].split('/', 1)[0]}",
         "wpcli",
         "wp",
         f"--url={site_url}",
-        *cmd_args,
+        *args,
         check=check,
         timeout=120,
     )
-
-
 
 
 def parse_args() -> argparse.Namespace:
@@ -255,20 +195,6 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--env-file", default=str(ROOT / ".env"))
     return parser.parse_args()
-
-
-
-
-
-
-def dispatch_webhooks(ctx: RunContext, *, check: bool = True) -> str:
-    return wp(
-        ctx,
-        "action-scheduler",
-        "run",
-        f"--hooks={ctx.env['QUEUE_HOOK']}",
-        check=check,
-    )
 
 
 def start_services(ctx: RunContext) -> None:
@@ -298,6 +224,34 @@ def start_services(ctx: RunContext) -> None:
         capture_output=False,
     )
 
+
+def record_order(
+    ctx: RunContext,
+    webhook_id: str,
+    *,
+    check: bool = True,
+    wait_hubspot: bool = False,
+) -> dict[str, Any]:
+    """Create an order, dispatch webhooks, and capture its webhook status."""
+    order_id = wp(
+        ctx,
+        "--user=1",
+        "wc",
+        "shop_order",
+        "create",
+        "--status=processing",
+        "--porcelain",
+    ).strip()
+    sync_key = f"{ctx.env['HUBSPOT_SOURCE_NAMESPACE']}:{ctx.namespace}:{order_id}"
+    wp(ctx, "action-scheduler", "run", f"--hooks={ctx.env['QUEUE_HOOK']}", check=check)
+    if wait_hubspot:
+        poll_hubspot(ctx, "deals", "woo_order_sync_key", sync_key)
+    return {
+        "sync_key": sync_key,
+        "webhook_status": wp(
+            ctx, "--user=1", "wc", "webhook", "get", webhook_id, "--field=status"
+        ).strip(),
+    }
 
 
 def upsert_webhook(ctx: RunContext, name: str, topic: str) -> str:
@@ -332,31 +286,11 @@ def upsert_webhook(ctx: RunContext, name: str, topic: str) -> str:
     ).strip()
 
 
-
-
-
-def create_order(ctx: RunContext, status: str = "processing") -> dict[str, Any]:
-    order_id = wp(
-        ctx,
-        "--user=1",
-        "wc",
-        "shop_order",
-        "create",
-        f"--status={status}",
-        "--porcelain",
-    ).strip()
-    return {
-        "order_id": order_id,
-        "sync_key": f"{ctx.env['HUBSPOT_SOURCE_NAMESPACE']}:{ctx.namespace}:{order_id}",
-    }
-
-
 def hubspot_api(
     ctx: RunContext,
     method: str,
     endpoint: str,
     payload: dict[str, Any] | list[Any] | None = None,
-    timeout: int = 30,
 ) -> dict[str, Any]:
     url = f"{ctx.env['HUBSPOT_BASE_URL'].rstrip('/')}/{endpoint.lstrip('/')}"
     headers = {
@@ -365,13 +299,14 @@ def hubspot_api(
     }
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = Request(url, data=data, headers=headers, method=method)
-    with urlopen(request, timeout=timeout) as response:
-        return cast(dict[str, Any], json.loads(response.read().decode("utf-8") or "{}"))
+    with urlopen(request, timeout=30) as response:
+        body = response.read().decode("utf-8")
+        return cast(dict[str, Any], json.loads(body or "{}"))
 
 
-
-
-def reconcile_orders(ctx: RunContext, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def reconcile_orders(
+    ctx: RunContext, orders: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     results = []
     for order in orders:
         deals = hubspot_api(
@@ -390,26 +325,24 @@ def reconcile_orders(ctx: RunContext, orders: list[dict[str, Any]]) -> list[dict
                         ]
                     }
                 ],
+                "properties": ["createdate", "hs_lastmodifieddate", "dealstage"],
                 "limit": 1,
             },
         ).get("results", [])
-        deal_id = deals[0].get("id") if deals else None
-        # Status fields live inside webhook_response; the ids live in sync_key.
+        deal = deals[0] if deals else {}
+        properties = deal.get("properties") or {}
+        # Webhook delivery data stays in wordpress.options; the key lives in sync_key.
         record = {
-            key: value
-            for key, value in order.items()
-            if key
-            not in (
-                "order_id",
-                "order_status",
-                "webhook_status",
-                "webhook_failure_count",
-            )
+            key: value for key, value in order.items() if key != "webhook_status"
         }
-        record["hubspot_deal_id"] = deal_id
+        record["hubspot_deal_id"] = deal.get("id")
+        record["hubspot_deal_created_at"] = properties.get("createdate") or None
+        record["hubspot_deal_updated_at"] = (
+            properties.get("hs_lastmodifieddate") or None
+        )
+        record["hubspot_deal_stage"] = properties.get("dealstage")
         results.append(record)
     return results
-
 
 
 def poll_hubspot(
@@ -417,7 +350,6 @@ def poll_hubspot(
     obj_type: str,
     prop: str,
     val: Any,
-    expected_stage: str | None = None,
     timeout: int = 30,
 ) -> dict[str, Any]:
     payload = {
@@ -432,176 +364,164 @@ def poll_hubspot(
             ctx, "POST", f"crm/v3/objects/{obj_type}/search", payload
         ).get("results", [])
         if results:
-            if (
-                not expected_stage
-                or results[0].get("properties", {}).get("dealstage") == expected_stage
-            ):
-                return cast(dict[str, Any], results[0])
+            return cast(dict[str, Any], results[0])
         time.sleep(1)
     raise AppError(f"Timed out waiting for {obj_type} ({prop}={val})")
 
 
-def get_webhook_lifecycle(ctx: RunContext) -> dict[str, Any] | None:
+@dataclass(frozen=True)
+class CmdResult:
+    """Outcome of a best-effort diagnostic command."""
+
+    out: str = ""
+    error: str | None = None
+
+    def __bool__(self) -> bool:
+        return self.error is None
+
+
+def _cmd(
+    args: list[str], env: Mapping[str, str], stdin: str | None = None
+) -> CmdResult:
+    """Run a diagnostic command from the repo root without raising on failure."""
     try:
-        raw_event = wp(
-            ctx,
-            "option",
-            "get",
-            "woocommerce_webhook_disabled_event",
-            "--format=json",
-            check=False,
+        r = subprocess.run(
+            args,
+            cwd=ROOT,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=180,
         )
-        if raw_event:
-            start = raw_event.find("{")
-            end = raw_event.rfind("}")
-            if start != -1 and end != -1:
-                return json.loads(raw_event[start : end + 1])
-            return json.loads(raw_event)
-    except Exception:
-        pass
-    return None
+    except Exception as exc:  # noqa: BLE001 - never fail artifact collection
+        return CmdResult(error=f"ERR: {exc}")
+    if r.returncode == 0:
+        return CmdResult(out=r.stdout.strip())
+    return CmdResult(error=f"ERR({r.returncode}): {r.stderr.strip()}")
 
 
-def get_webhook_status_transitions(ctx: RunContext) -> list[dict[str, Any]]:
-    """Return the webhook status transitions recorded by the mu-plugin."""
-    raw = wp(
-        ctx,
-        "option",
-        "get",
-        "woocommerce_webhook_status_transitions",
-        "--format=json",
-        check=False,
-    ).strip()
-    if not raw:
-        return []
-
-    try:
-        events = json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-    return events if isinstance(events, list) else []
-
-
-def get_container_state(ctx: RunContext, service: str) -> dict[str, Any]:
-    """Return Docker's own timestamps for a compose service container."""
-    cmd = [
+def capture_environment(ctx: RunContext) -> dict[str, Any]:
+    """Capture filtered environment diagnostics, service timeline, and logs."""
+    compose = [
         "docker",
-        "ps",
-        "-aq",
-        "--filter",
-        f"label=com.docker.compose.project={ctx.namespace}",
-        "--filter",
-        f"label=com.docker.compose.service={service}",
+        "compose",
+        "--env-file",
+        str(ctx.env_file),
+        "-p",
+        str(ctx.namespace),
     ]
-    ids = subprocess.run(
-        cmd, capture_output=True, text=True, env=ctx.env
-    ).stdout.split()
-    if not ids:
-        return {}
+    site = ctx.env["WORDPRESS_URL"]
+    host = site.split("://", 1)[-1].split("/", 1)[0]
+    php = (
+        'ini_set("memory_limit","256M");'
+        'global $wpdb; echo wp_json_encode(['
+        '"wordpress"=>get_bloginfo("version"),"php"=>PHP_VERSION,'
+        '"woocommerce"=>defined("WC_VERSION")?WC_VERSION:null,'
+        '"mysql"=>$wpdb?$wpdb->db_version():null,'
+        '"active_plugins"=>get_option("active_plugins"),'
+        '"options"=>['
+        '"webhook_delivery_events"=>get_option("woocommerce_webhook_delivery_events"),'
+        '"webhook_status_transitions"=>get_option('
+        '"woocommerce_webhook_status_transitions"),'
+        ']]);'
+    )
 
-    raw = subprocess.run(
-        ["docker", "inspect", *ids], capture_output=True, text=True, env=ctx.env
-    ).stdout
-    try:
-        containers = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-
-    current = max(containers, key=lambda item: item["State"]["StartedAt"])
-    finished = [
-        item["State"]["FinishedAt"]
-        for item in containers
-        if not item["State"]["FinishedAt"].startswith("0001-")
-    ]
-
-    return {
-        "container": current.get("Name", "").lstrip("/"),
-        "status": current["State"]["Status"],
-        "started_at": current["State"]["StartedAt"],
-        "stopped_at": max(finished) if finished else None,
-    }
-
-
-def collect_metadata(ctx: RunContext) -> dict[str, Any]:
-    def _cmd(cmd: list[str]) -> str:
+    wp_raw = _cmd([
+        *compose, "run", "--rm", "-T",
+        "-e", f"WEBHOOK_URL={ctx.env['WEBHOOK_URL']}", "-e", f"HTTP_HOST={host}",
+        "wpcli", "wp", f"--url={site}", "eval", php,
+    ], ctx.env)
+    if wp_raw:
         try:
-            return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip()
-        except Exception:
-            return "unknown"
+            wp_info = json.loads(wp_raw.out)
+        except json.JSONDecodeError:
+            wp_info = {"error": wp_raw.out}
+    else:
+        wp_info = {"error": wp_raw.error}
 
-    vm_info = get_azure_vm_metadata()
-    docker_ver = _cmd(["docker", "--version"]).split()
-    docker_version = docker_ver[2].rstrip(",") if len(docker_ver) > 2 else "unknown"
-    is_mock = "8089" in ctx.env.get("HUBSPOT_BASE_URL", "") or "mock" in ctx.env.get("COMPOSE_PROFILES", "")
+    redis_raw = _cmd(
+        [*compose, "exec", "-T", "redis", "redis-cli"],
+        ctx.env,
+        stdin="DBSIZE\nLLEN rq:queue:hubspot-order-sync\n",
+    )
+    redis_lines = redis_raw.out.splitlines()
+
+    ps_raw = _cmd([*compose, "ps", "--format", "json"], ctx.env)
+    docker_ps: Any
+    if ps_raw:
+        try:
+            docker_ps = [
+                {
+                    k: e[k]
+                    for k in (
+                        "Service",
+                        "Name",
+                        "State",
+                        "Status",
+                        "Health",
+                        "ExitCode",
+                    )
+                    if k in e
+                }
+                for line in ps_raw.out.splitlines()
+                if line.strip()
+                for e in [json.loads(line)]
+            ]
+        except json.JSONDecodeError:
+            docker_ps = ps_raw.out
+    else:
+        docker_ps = ps_raw.error
+
+    logs_raw = _cmd(
+        [*compose, "logs", "-t", "--no-color", "redis", "middleware"],
+        ctx.env,
+    )
+    logs = logs_raw.out or logs_raw.error or ""
+
+    is_mock = (
+        "8089" in ctx.env.get("HUBSPOT_BASE_URL", "")
+        or "mock" in ctx.env.get("COMPOSE_PROFILES", "")
+    )
 
     return {
-        "host": {
-            "os": platform.system(),
-            "os_release": platform.release(),
-            "arch": platform.machine(),
-            "cloud": vm_info or {"provider": "local"},
-        },
-        "runtime": {
-            "docker": docker_version,
-            "docker_compose": _cmd(["docker", "compose", "version", "--short"]),
-        },
-        "application": {
-            "git_commit": _cmd(["git", "rev-parse", "--short", "HEAD"]),
+        "env": {
+            "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
             "python": platform.python_version(),
-            "wordpress": wp(ctx, "core", "version"),
-            "woocommerce": wp(ctx, "plugin", "get", "woocommerce", "--field=version"),
-            "php": wp(ctx, "eval", "echo PHP_VERSION;"),
+            "git_commit": _cmd(["git", "rev-parse", "--short", "HEAD"], ctx.env).out
+            or None,
+            "hubspot_mode": "mock" if is_mock else "live",
         },
-        "infrastructure": {
-            "mysql": wp(ctx, "db", "query", "SELECT VERSION();", "--skip-column-names"),
-            "redis": "7.4.2",
-        },
-        "configuration": {
-            "hpos_enabled": True,
-            "deployment_target": "azure" if vm_info else "local",
-            "active_plugins": ["woocommerce"],
-        },
-        "hubspot": {
-            "api_version": "v3",
-            "endpoint": "/crm/v3/objects/deals",
-            "mode": "mock" if is_mock else "live",
-            "sync_property": "woo_order_sync_key",
-        },
-        "reproduction": {
-            "scenario": "middleware_downtime_webhook_auto_disable",
-            "command": "python3 main.py",
-        },
+        "wordpress": wp_info,
+        "redis": (
+            {"dbsize": redis_lines[0], "queue_len": redis_lines[1]}
+            if redis_raw and len(redis_lines) == 2
+            else redis_raw.error or redis_raw.out
+        ),
+        "docker_ps": docker_ps,
+        "service_timeline": service_timeline(ctx, logs),
+        "environment_logs": logs,
     }
 
 
-def save_artifact(
-    ctx: RunContext,
-    reconciliation: list[dict[str, Any]],
-    redis_container: dict[str, Any] | None = None,
-) -> Path:
-    payload = {
-        "metadata": collect_metadata(ctx),
-        # Docker's timestamps for the Redis container the runner stopped/started.
-        "redis_container": redis_container or {},
-        "webhook_lifecycle": get_webhook_lifecycle(ctx),
-        # WooCommerce's own disable/reactivate transitions, with its timestamps.
-        "webhook_status_transitions": get_webhook_status_transitions(ctx),
+def report_generate(data: dict[str, Any], reconciliation: list[dict[str, Any]]) -> Path:
+    """Write structured report.json and environment_logs.log from collected data."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    run_dir = ARTIFACTS / f"{ts}-{uuid4().hex}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    report = {
+        "env": data.get("env"),
+        "wordpress": data.get("wordpress"),
+        "redis": data.get("redis"),
+        "docker_ps": data.get("docker_ps"),
+        "service_timeline": data.get("service_timeline"),
         "reconciliation": reconciliation,
     }
 
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-    while True:
-        report_file = ARTIFACTS / f"{timestamp}-{uuid4().hex}.json"
-        try:
-            with report_file.open("x", encoding="utf-8") as artifact:
-                json.dump(payload, artifact, indent=2)
-            break
-        except FileExistsError:
-            continue
-
-    print(f"\nArtifact saved: {report_file}")
-    print("\n=== Artifact Content ===")
-    print(json.dumps(payload, indent=2))
-    return report_file
+    (run_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (run_dir / "environment_logs.log").write_text(
+        data.get("environment_logs", ""), encoding="utf-8"
+    )
+    print(f"\nArtifacts saved: {run_dir}")
+    return run_dir

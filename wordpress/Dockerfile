@@ -5,7 +5,7 @@ ARG WOOCOMMERCE_VERSION=11.2.1
 
 # Install WooCommerce into the WordPress image
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip default-mysql-client \
+    && apt-get install -y --no-install-recommends unzip \
     && mkdir -p /usr/src/wordpress/wp-content/plugins \
     && curl -fsSL \
        "https://downloads.wordpress.org/plugin/woocommerce.${WOOCOMMERCE_VERSION}.zip" \
