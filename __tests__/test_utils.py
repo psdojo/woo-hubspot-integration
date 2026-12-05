@@ -73,10 +73,12 @@ def test_create_context_reports_missing_required_values(
         utils.create_context()
 
 
-def test_start_services_starts_only_the_prod_stack(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_start_services_starts_only_the_default_stack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ctx = utils.RunContext(
         env_file=utils.ROOT / ".env",
-        env={"COMPOSE_PROFILES": "prod", "HUBSPOT_SOURCE_NAMESPACE": "woocommerce"},
+        env={"COMPOSE_PROFILES": "", "HUBSPOT_SOURCE_NAMESPACE": "woocommerce"},
         namespace="test-run",
         secret="test-secret",
     )
@@ -89,10 +91,10 @@ def test_start_services_starts_only_the_prod_stack(monkeypatch: pytest.MonkeyPat
     assert calls[1][1:] == ("run", "--rm", "wpcli")
 
 
-def test_start_services_starts_mock_services_for_local(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_start_services_starts_mock_services(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = utils.RunContext(
         env_file=utils.ROOT / ".env.mock",
-        env={"COMPOSE_PROFILES": "local", "HUBSPOT_SOURCE_NAMESPACE": "woocommerce"},
+        env={"COMPOSE_PROFILES": "mock", "HUBSPOT_SOURCE_NAMESPACE": "woocommerce"},
         namespace="test-run",
         secret="test-secret",
     )
@@ -117,7 +119,7 @@ def make_context() -> utils.RunContext:
     return utils.RunContext(
         env_file=utils.ROOT / ".env",
         env={
-            "COMPOSE_PROFILES": "local",
+            "COMPOSE_PROFILES": "mock",
             "WORDPRESS_URL": "http://localhost:8081",
             "WEBHOOK_URL": "http://middleware:3000/webhooks/woocommerce",
             "HUBSPOT_BASE_URL": "http://localhost:8089",
@@ -193,7 +195,7 @@ def test_capture_environment_handles_command_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = make_context()
-    ctx.env["COMPOSE_PROFILES"] = "prod"
+    ctx.env["COMPOSE_PROFILES"] = ""
     ctx.env["HUBSPOT_BASE_URL"] = "https://api.hubapi.com"
 
     class Res:

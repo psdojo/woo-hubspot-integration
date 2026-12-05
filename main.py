@@ -6,11 +6,9 @@ import sys
 
 from utils import (
     AppError,
-    announce,
     capture_environment,
     create_context,
     docker_compose,
-    publish_release,
     reconcile_orders,
     record_order,
     report_generate,
@@ -25,42 +23,35 @@ def main() -> int:
     ctx = create_context()
 
     try:
-        announce(1, 6, "Starting services")
         start_services(ctx)
+        docker_compose(ctx, "ps", capture_output=False)
 
-        announce(2, 6, "Registering webhook and syncing baseline order")
         webhook_id = upsert_webhook(ctx, f"created-{ctx.namespace}", "order.created")
         orders = [record_order(ctx, webhook_id, wait_hubspot=True)]
 
         # Stop Redis so subsequent webhook deliveries fail and accumulate failures.
-        announce(3, 6, "Simulating webhook failures")
         docker_compose(ctx, "stop", "redis")
 
-        for attempt in range(1, 9):
+        for _ in range(1, 9):
             order = record_order(ctx, webhook_id, check=False)
             orders.append(order)
-            print(f"    Order {attempt}/8: webhook {order['webhook_status']}", flush=True)
             # Once WooCommerce disables the webhook, record one more order with no delivery.
             if order["webhook_status"] == "disabled":
                 orders.append(record_order(ctx, webhook_id, check=False))
                 break
 
+        docker_compose(ctx, "ps", capture_output=False)
+
         # Restore Redis, reactivate the webhook, and record the recovery order.
-        announce(4, 6, "Restoring Redis and reactivating the webhook")
         docker_compose(ctx, "up", "-d", "--wait", "redis")
         wp(ctx, "--user=1", "wc", "webhook", "update", webhook_id, "--status=active")
         orders.append(record_order(ctx, webhook_id, wait_hubspot=True))
 
-        # Compare every WooCommerce order with its HubSpot deal and save the report.
-        announce(5, 6, "Reconciling orders with HubSpot")
-        reconciliation = reconcile_orders(ctx, orders)
+        docker_compose(ctx, "ps", capture_output=False)
 
-        announce(6, 6, "Saving report and publishing artifacts")
-        run_dir = report_generate(capture_environment(ctx), reconciliation)
-        publish_release(
-            ctx,
-            [run_dir / "report.json", run_dir / "environment_logs.log"],
-        )
+        # Compare every WooCommerce order with its HubSpot deal and save the report.
+        reconciliation = reconcile_orders(ctx, orders)
+        report_generate(capture_environment(ctx), reconciliation)
 
     except Exception as exc:
         if not isinstance(exc, AppError):

@@ -88,7 +88,7 @@ SCP=(scp -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
 
 "${SSH[@]}" 'sudo cloud-init status --wait'
 
-"${SSH[@]}" 'sudo apt-get update && sudo apt-get install -y git'
+"${SSH[@]}" 'sudo apt-get update && sudo apt-get install -y git gh'
 
 printf -v Q_REPO '%q' "$GITHUB_REPO"
 printf -v Q_BRANCH '%q' "$GITHUB_BRANCH"
@@ -99,7 +99,7 @@ printf -v Q_REMOTE_DIR '%q' "$REMOTE_DIR"
 "${SCP[@]}" .env "${ADMIN_USER}@${VM_IP}:${REMOTE_DIR}/.env"
 
 "${SSH[@]}" "chmod 600 '$REMOTE_DIR/.env' && cat >> '$REMOTE_DIR/.env' <<'EOF'
-COMPOSE_PROFILES=local
+COMPOSE_PROFILES=
 WEBHOOK_URL=http://middleware:3000/webhooks/woocommerce
 HUBSPOT_CONTAINER_BASE_URL=$HUBSPOT_BASE_URL
 EOF"
@@ -122,5 +122,24 @@ fi
 "${SCP[@]}" \
 	"${ADMIN_USER}@${VM_IP}:${REMOTE_DIR}/run.log" \
 	artifacts/azure-run.log || true
+
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+	REPORT="$(ls -t artifacts/*/report.json 2>/dev/null | head -1 || true)"
+
+	if [[ -n "$REPORT" ]]; then
+		RUN_DIR="$(dirname "$REPORT")"
+		RUN_ID="$(basename "$RUN_DIR")"
+
+		gh release create "run-$RUN_ID" \
+			"$REPORT" "$RUN_DIR/environment_logs.log" \
+			--title "Test Run $RUN_ID" \
+			--notes "Automated integration test artifacts." ||
+			echo "WARNING: GitHub release failed." >&2
+	else
+		echo "No report found; skipping GitHub release."
+	fi
+else
+	echo "Skipping GitHub release: gh is not installed or not authenticated."
+fi
 
 exit "$RUN_STATUS"

@@ -7,7 +7,7 @@ x-wp-db-env: &wp-db-env
 services:
   mock-hubspot:
     image: wiremock/wiremock:3.13.1
-    profiles: ["local"]
+    profiles: ["mock"]
     restart: "no"
     read_only: true
     tmpfs:
@@ -67,7 +67,6 @@ services:
       dockerfile: Dockerfile
     image: wpcli-woo
     pull_policy: never
-    profiles: ["setup"]
     user: "33:33"
     restart: "no"
     environment: *wp-db-env
@@ -85,9 +84,11 @@ services:
       --title=repro --admin_user=admin --admin_password=admin
       --admin_email=a@a.com --skip-email;
       wp plugin is-active woocommerce ||
-      wp plugin activate woocommerce;
+      wp --context=cli plugin activate woocommerce;
       wp wc hpos sync;
       wp wc hpos enable;
+      wp db query 'SELECT 1 FROM wp_woocommerce_attribute_taxonomies LIMIT 1'
+      >/dev/null;
       wp core is-installed;
       wp plugin is-installed woocommerce;
       wp plugin is-active woocommerce"

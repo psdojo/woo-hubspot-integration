@@ -25,7 +25,8 @@ development portal.
 
 1. Copy `.env.example` to `.env` for a self-hosted real HubSpot run, or use
    `.env.mock` for the WireMock integration run. `.env` should contain real
-   HubSpot credentials; `azure-deploy.sh` runs the `local` profile on the Azure VM.
+   HubSpot credentials; `azure-deploy.sh` runs the default (real HubSpot) profile
+   on the Azure VM.
 2. Set `HUBSPOT_ACCESS_TOKEN` and `WOOCOMMERCE_WEBHOOK_SECRET` to non-empty,
    private values. Use a development HubSpot portal.
 3. Set `HUBSPOT_SOURCE_NAMESPACE` and, if desired, the HubSpot deal pipeline
@@ -35,26 +36,28 @@ development portal.
    `crm.objects.deals.write` scopes.
 5. Keep `.env` private; it is git-ignored.
 
-Use `COMPOSE_PROFILES=prod` to run WordPress, MySQL, Redis, and middleware in
-Compose on the VM. `.env.mock` selects WireMock for a mocked integration run.
-The webhook delivery URL is internal to Compose:
+Leave `COMPOSE_PROFILES` empty to run WordPress, MySQL, Redis, and middleware
+against real HubSpot. `.env.mock` sets `COMPOSE_PROFILES=mock` to run WireMock
+instead. The webhook delivery URL is internal to Compose:
 `http://middleware:3000/webhooks/woocommerce`.
 
 ## Run
 
-For a self-hosted real HubSpot run, set `COMPOSE_PROFILES=prod` in `.env` and
-run from the repository root:
+For a self-hosted real HubSpot run, leave `COMPOSE_PROFILES` empty in `.env`
+and run from the repository root:
 
 ```sh
 python3 main.py
 ```
 
 The run creates real deals in the configured HubSpot portal. The script
-shows progress with step percentages, cleans up its Compose resources on
-completion or failure, and keeps the JSON report in `artifacts/`. If `gh` is
-installed and authenticated, it also publishes the report and environment log
-as a GitHub release tagged `run-<namespace>`; set `PUBLISH_RELEASE=0` to skip
-that.
+cleans up its Compose resources on completion or failure. The JSON report is
+kept in `artifacts/`, and `azure-deploy.sh` publishes it and the environment
+log as a GitHub release tagged `run-<run-id>` when `gh` is authenticated.
+
+## Terminal demonstration
+
+![WooCommerce–HubSpot demo](artifacts/demo.gif)
 
 ## CI
 
