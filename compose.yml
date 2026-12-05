@@ -49,9 +49,7 @@ services:
       - "${WORDPRESS_HOST_PORT:-8080}:80"
     volumes:
       - ./wordpress/mu-plugins:/var/www/html/wp-content/mu-plugins
-    environment: 
-      <<: *wp-db-env
-      WP_MEMORY_LIMIT: "256M"
+    environment: *wp-db-env
     depends_on:
       db:
         condition: service_healthy
@@ -72,9 +70,7 @@ services:
     profiles: ["setup"]
     user: "33:33"
     restart: "no"
-    environment:
-      <<: *wp-db-env
-      WP_MEMORY_LIMIT: "256M"
+    environment: *wp-db-env
     volumes_from:
       - wordpress
     depends_on:
