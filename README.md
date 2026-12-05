@@ -50,7 +50,7 @@ and run from the repository root:
 python3 main.py
 ```
 
-![WooCommerce–HubSpot demo](artifacts/demo.gif)
+![WooCommerce–HubSpot demo](./demo.gif)
 
 The run creates real deals in the configured HubSpot portal. The script
 cleans up its Compose resources on completion or failure. The JSON report is
