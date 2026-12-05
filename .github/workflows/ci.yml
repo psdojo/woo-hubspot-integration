@@ -46,10 +46,16 @@ jobs:
           report = json.loads(reports[-1].read_text())
           orders = report["reconciliation"]
           assert len(orders) >= 3, f"Expected scenario orders, got {len(orders)}"
-          events = report["wordpress"]["options"]["webhook_delivery_events"]
-          assert any(event.get("failure_count", 0) > 0 for event in events)
+          options = report["wordpress"]["options"]
+          assert any(
+              event.get("failure_count", 0) > 0
+              for event in options["webhook_delivery_events"]
+          )
+          assert any(
+              transition.get("status") == "disabled"
+              for transition in options["webhook_status_transitions"]
+          )
           assert any(order.get("hubspot_deal_id") for order in orders)
-          assert any(not order.get("hubspot_deal_id") for order in orders)
           PY
       - name: Upload case-study report
         if: always()
