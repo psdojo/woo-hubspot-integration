@@ -50,14 +50,14 @@ and run from the repository root:
 python3 main.py
 ```
 
+![WooCommerce–HubSpot demo](artifacts/demo.gif)
+
 The run creates real deals in the configured HubSpot portal. The script
 cleans up its Compose resources on completion or failure. The JSON report is
 kept in `artifacts/`, and `azure-deploy.sh` publishes it and the environment
 log as a GitHub release tagged `run-<run-id>` when `gh` is authenticated.
 
-## Terminal demonstration
 
-![WooCommerce–HubSpot demo](artifacts/demo.gif)
 
 ## CI
 
