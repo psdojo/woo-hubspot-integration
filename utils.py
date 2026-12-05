@@ -25,6 +25,12 @@ class AppError(RuntimeError):
     pass
 
 
+def announce(step: int, total: int, message: str) -> None:
+    """Print a progress line with the percentage of steps completed."""
+    percent = int(step / total * 100)
+    print(f"[{step}/{total} {percent:>3}%] {message}", flush=True)
+
+
 @dataclass
 class RunContext:
     env_file: Path
@@ -208,21 +214,11 @@ def start_services(ctx: RunContext) -> None:
     services = ["db", "wordpress", "redis", "middleware"]
     if "local" in profiles:
         services.append("mock-hubspot")
-    docker_compose(
-        ctx,
-        "up",
-        "-d",
-        "--wait",
-        *services,
-        capture_output=False,
-    )
-    docker_compose(
-        ctx,
-        "run",
-        "--rm",
-        "wpcli",
-        capture_output=False,
-    )
+    print(f"Starting services: {', '.join(services)}", flush=True)
+    docker_compose(ctx, "up", "-d", "--wait", *services)
+    print("Initializing WordPress and WooCommerce...", flush=True)
+    docker_compose(ctx, "run", "--rm", "wpcli")
+    print("Services ready.", flush=True)
 
 
 def record_order(
@@ -502,6 +498,43 @@ def capture_environment(ctx: RunContext) -> dict[str, Any]:
         "service_timeline": service_timeline(ctx, logs),
         "environment_logs": logs,
     }
+
+
+def publish_release(ctx: RunContext, artifact_paths: list[Path]) -> None:
+    """Publish the run artifacts as a GitHub release when gh is available."""
+    if ctx.env.get("PUBLISH_RELEASE", "1") != "1":
+        print("Skipping GitHub release (PUBLISH_RELEASE is not 1).", flush=True)
+        return
+
+    try:
+        auth = subprocess.run(
+            ["gh", "auth", "status"], capture_output=True, text=True
+        )
+    except FileNotFoundError:
+        print("Skipping GitHub release: gh is not installed.", flush=True)
+        return
+
+    if auth.returncode:
+        print("Skipping GitHub release: gh is not authenticated.", flush=True)
+        return
+
+    tag = f"run-{ctx.namespace}"
+    subprocess.run(
+        [
+            "gh",
+            "release",
+            "create",
+            tag,
+            *map(str, artifact_paths),
+            "--title",
+            f"Test Run {ctx.namespace}",
+            "--notes",
+            "Automated integration test artifacts.",
+        ],
+        cwd=ROOT,
+        env=ctx.env,
+        check=True,
+    )
 
 
 def report_generate(data: dict[str, Any], reconciliation: list[dict[str, Any]]) -> Path:

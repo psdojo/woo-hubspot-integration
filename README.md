@@ -50,8 +50,11 @@ python3 main.py
 ```
 
 The run creates real deals in the configured HubSpot portal. The script
-cleans up its Compose resources on completion or failure. The JSON report is
-kept in `artifacts/`.
+shows progress with step percentages, cleans up its Compose resources on
+completion or failure, and keeps the JSON report in `artifacts/`. If `gh` is
+installed and authenticated, it also publishes the report and environment log
+as a GitHub release tagged `run-<namespace>`; set `PUBLISH_RELEASE=0` to skip
+that.
 
 ## CI
 
